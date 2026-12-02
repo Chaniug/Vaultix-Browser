@@ -5,7 +5,7 @@
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Manifest](https://img.shields.io/badge/Manifest-V3-orange.svg)](https://developer.chrome.com/docs/extensions/develop/migrate/what-is-mv3)
-[![Status](https://img.shields.io/badge/Status-P4%20完成-brightgreen.svg)](#路线图)
+[![Status](https://img.shields.io/badge/Status-P5%20完成-brightgreen.svg)](#路线图)
 
 ---
 
@@ -15,6 +15,8 @@ Vaultix 管住了手机，但网页登录仍要依赖别的插件。本项目把
 
 - 访问 **Bitwarden 官方云**或**自建 Vaultwarden** → 走官方 Client API + 加密内核，本地派生密钥解密。
 - 访问 **KeePassXC 数据库** → 走 KeePassRPC，由桌面端解密，扩展只拿结果。
+- 三种填充入口——工具栏弹窗、页面内浮层、**键盘快捷键 / 右键菜单**——共用同一套后台填充服务：
+  明文密码只在后台取出，不进入任何 UI 层。
 
 对用户而言只有一个下拉框：这次用哪个库。对开发者而言只有一层统一条目模型 `CredentialItem`。
 
@@ -54,6 +56,7 @@ Vaultix 管住了手机，但网页登录仍要依赖别的插件。本项目把
 | P2 | 接通 Bitwarden（登录 → sync → 解密 → 只读列表），覆盖官方云与自建 | ✅ 完成 |
 | P3 | 双源合并搜索、来源标记、冲突选择、锁定策略 | ✅ 完成 |
 | P4 | 写回凭证（Bitwarden Cipher / KeePassRPC set-login）+ 保存提示，DEC-010 | ✅ 完成 |
+| P5 | 页面内填充浮层、KeePassXC 通行密钥、键盘快捷键与右键菜单 | ✅ 完成 |
 
 ## 本地开发
 

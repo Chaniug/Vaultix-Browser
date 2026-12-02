@@ -7,6 +7,7 @@
 - **P0~P3 已完成**（2026-11-19）：统一契约、KeePassRPC 适配器、Bitwarden 适配器、填充引擎、锁定策略与 MV3 扩展骨架全部落地。
 - **页面内填充与通行密钥已落地**（2026-11-25）：按站点授权的浮层 / 自动填充 / 保存提示条；
   KeePassXC 通行密钥（主世界中继，密码学由 KeePassXC 完成）。Bitwarden 通行密钥待后续批次，原因见 `08`。
+- **快捷动作已落地**：键盘快捷键（Alt+Shift+I/T/C/S）与右键菜单复用统一填充服务，明文不进入 UI；命令 / 菜单 id 与 manifest 的一致性有单测覆盖（见 `06`）。
 - 门禁：G1~G7 均可单独运行且全绿（`npm run gate:g1` … `npm run gate:g7`）。
 - 已确认的硬约束：
   - **许可证**：上游 KeePassXC-Browser 与 bitwarden/clients 均为 GPL-3.0 → 本项目同协议。
@@ -31,7 +32,7 @@
 | [03-统一契约.md](03-统一契约.md) | `CredentialItem` / `BackendAdapter` 接口、source 标记、capabilities | ✅ |
 | [04-KeePassRPC适配器.md](04-KeePassRPC适配器.md) | 配对流程、NaCl 加密、线协议、能力声明 | ✅ |
 | [05-Bitwarden适配器.md](05-Bitwarden适配器.md) | 端点切换、登录/2FA、sync、解密链、URI 匹配 | ✅ |
-| [06-填充引擎.md](06-填充引擎.md) | 表单识别、字段映射、TOTP、Shadow DOM | ✅ |
+| [06-填充引擎.md](06-填充引擎.md) | 表单识别、字段映射、TOTP、Shadow DOM、快捷动作 | ✅ |
 | [07-锁定与安全.md](07-锁定与安全.md) | 会话状态机、存储边界、剪贴板超时 | ✅ |
 | [08-通行密钥.md](08-通行密钥.md) | 主世界注入、中继、两套 base64 约定、错误码映射、实测记录 | ✅ |
 

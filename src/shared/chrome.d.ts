@@ -109,9 +109,17 @@ interface ChromeNotifications {
 }
 
 interface ChromeContextMenus {
-  create(options: ChromeMessage): void;
+  create(options: ChromeMessage): string | number;
+  removeAll(): Promise<void>;
   onClicked: {
     addListener(cb: (info: ChromeMessage, tab?: ChromeTab) => void): void;
+  };
+}
+
+/** 键盘快捷键命令（manifest.commands），只声明本项目实际使用的四个 */
+interface ChromeCommands {
+  onCommand: {
+    addListener(cb: (command: string) => void): void;
   };
 }
 
@@ -144,6 +152,7 @@ interface ChromeApi {
   readonly windows: ChromeWindows;
   readonly notifications: ChromeNotifications;
   readonly contextMenus: ChromeContextMenus;
+  readonly commands: ChromeCommands;
 }
 
 declare const chrome: ChromeApi;

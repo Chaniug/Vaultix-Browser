@@ -7,6 +7,12 @@
  */
 import { searchAcrossBackends } from '../core/merger.js';
 import { buildFillPlan, resolveTotpCode, type FillField } from '../core/fill.js';
+import {
+  fieldsForAction,
+  parseQuickAction,
+  QUICK_MENU_ITEMS,
+  type QuickAction,
+} from '../core/quick-actions.js';
 import { DEFAULT_LOCK_POLICY, isLockSnapshot, LockManager } from '../core/lock-manager.js';
 import type { LockPolicy } from '../core/lock-manager.js';
 import { coerceDraft, decideSaveAction } from '../core/save.js';
@@ -470,6 +476,61 @@ async function handleCopyItem(raw: unknown, sender: ChromeMessageSender): Promis
   return { ok: true };
 }
 
+/**
+ * 键盘快捷键与右键菜单共用的入口。
+ * 只携带「首个匹配条目 + 要填的字段」，明文密码仍由统一填充服务在后台取出；
+ * 命令与菜单项本身不含任何条目内容（S-1 / S-4）。
+ */
+async function runQuickAction(action: QuickAction): Promise<void> {
+  await settingsReady;
+
+  if (action === 'show-candidates') {
+    try {
+      await chrome.action.openPopup();
+    } catch {
+      // 缺少用户手势或浏览器不支持：静默，不打扰页面
+    }
+    return;
+  }
+
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (tab?.id === undefined || typeof tab.url !== 'string' || !/^https?:\/\//i.test(tab.url)) {
+    return;
+  }
+
+  const items = await searchItems(tab.url);
+  if (items.length === 0) return;
+  const item =
+    action === 'fill-totp'
+      ? items.find((candidate) => candidate.totp !== undefined && candidate.totp.length > 0)
+      : items[0];
+  if (item === undefined) return;
+
+  // sender 传空对象：让填充 / 复制处理走「后台发起 → 下发到当前标签页」分支，
+  // 不把明文回传给任何 UI（S-4）。
+  const sender: ChromeMessageSender = {};
+  if (action === 'copy-password') {
+    await handleCopyItem(
+      { source: item.source, id: item.id, kind: 'password', url: tab.url },
+      sender,
+    );
+    return;
+  }
+  const fields = fieldsForAction(action);
+  if (fields.length === 0) return;
+  await handleFillItem(
+    {
+      type: MSG.FILL_ITEM,
+      source: item.source,
+      id: item.id,
+      fields,
+      url: tab.url,
+      copyTotp: false,
+    },
+    sender,
+  );
+}
+
 // ---------- 保存草稿 ----------
 
 function parseSaveDecision(value: unknown): SaveCheckResponse | null {
@@ -763,6 +824,39 @@ const syncInPage = (): void => {
 chrome.permissions.onAdded.addListener(syncInPage);
 chrome.permissions.onRemoved.addListener(syncInPage);
 void settingsReady.then(syncInPage);
+
+// ---------- 快捷动作：键盘命令 + 右键菜单 ----------
+/** 每次 service worker 启动重建菜单，保证 id 不重复、标题与代码同步 */
+const setupQuickMenu = (): void => {
+  void chrome.contextMenus
+    .removeAll()
+    .then(() => {
+      for (const item of QUICK_MENU_ITEMS) {
+        chrome.contextMenus.create({
+          id: item.id,
+          title: item.title,
+          contexts: ['editable'],
+        });
+      }
+    })
+    .catch((error: unknown) => {
+      logWarn('background.menu.setup.failed', { code: toErrorCode(error) });
+    });
+};
+setupQuickMenu();
+chrome.runtime.onInstalled.addListener(setupQuickMenu);
+
+const dispatchQuickAction = (value: unknown): void => {
+  const action = parseQuickAction(value);
+  if (action === null) return;
+  void runQuickAction(action).catch((error: unknown) => {
+    logWarn('background.quickaction.failed', { code: toErrorCode(error) });
+  });
+};
+chrome.commands.onCommand.addListener(dispatchQuickAction);
+chrome.contextMenus.onClicked.addListener((info) => {
+  dispatchQuickAction(info.menuItemId);
+});
 
 // 窗口失去 / 获得焦点：后台锁定计时靠它，否则"切到别的应用 5 分钟后锁定"无法判定
 try {

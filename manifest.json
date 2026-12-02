@@ -27,6 +27,24 @@
     "service_worker": "background/service-worker.js",
     "type": "module"
   },
+  "commands": {
+    "vaultix-fill-login": {
+      "suggested_key": { "default": "Alt+Shift+I" },
+      "description": "用当前站点的首个匹配凭证填充用户名与密码"
+    },
+    "vaultix-fill-totp": {
+      "suggested_key": { "default": "Alt+Shift+T" },
+      "description": "用当前站点的首个匹配凭证填充即时验证码"
+    },
+    "vaultix-copy-password": {
+      "suggested_key": { "default": "Alt+Shift+C" },
+      "description": "复制当前站点首个匹配凭证的密码（30 秒后清空）"
+    },
+    "vaultix-show-candidates": {
+      "suggested_key": { "default": "Alt+Shift+S" },
+      "description": "打开弹窗，选择要填充的凭证"
+    }
+  },
   "action": {
     "default_title": "Vaultix Browser",
     "default_popup": "ui/popup.html",

@@ -26,6 +26,7 @@ Vaultix Browser 是一个本地优先的浏览器凭证填充器：把 Bitwarden
 【核心功能】
 • 双后端统一搜索：按当前站点自动匹配两个密码库中的登录项，来源清晰标注，冲突时按可配置优先级合并。
 • 一键填充：用户名、密码、TOTP 分别填充；支持 Shadow DOM 与动态表单。
+• 快捷填充：Alt+Shift+I/T/C/S 或右键菜单，一键填充登录信息 / 验证码、复制密码、打开候选列表。
 • 安全写回：表单提交后提示保存新密码，你确认后写入自己选择的密码库（Bitwarden Cipher 新建/更新、KeePassRPC set-login）。
 • 锁定策略：后台与空闲自动锁定，会话只存在浏览器内存中，关闭浏览器即失效。
 • 复制即清理：复制密码到剪贴板后 30 秒自动清空。
@@ -45,7 +46,8 @@ Vaultix Browser 是一个本地优先的浏览器凭证填充器：把 Bitwarden
 • optional_host_permissions：只对当前站点和你配置的 Bitwarden 服务地址按需申请。
 • nativeMessaging：连接本机 KeePassXC 代理。
 • storage：只保存非敏感配置与内存会话态。
-• clipboardWrite / offscreen / notifications / contextMenus：剪贴板超时清理与状态提示。
+• clipboardWrite / offscreen / notifications：剪贴板超时清理与状态提示。
+• contextMenus + commands：右键菜单与键盘快捷键快速填充，无需额外站点权限。
 
 完整隐私政策：https://chaniug.github.io/Vaultix-Browser/privacy.html
 ```
@@ -59,7 +61,8 @@ Vaultix Browser 是一个本地优先的浏览器凭证填充器：把 Bitwarden
 1. 打开设置页，后端类型选"自建 Vaultwarden"，服务地址填你自己的测试 Vaultwarden 实例（或 Bitwarden 官方云），填入测试账号邮箱。
 2. 回到弹出页，输入该测试账号主密码解锁。
 3. 打开一个已保存登录项的站点，点击扩展图标，应能看到匹配的凭证并分别填充用户名/密码。
-4. 提交新密码表单后，弹出保存提示；确认后可在你的测试密码库中看到新条目。
+4. 选中用户名输入框，按 Alt+Shift+I（或在输入框上右键选"用 Vaultix 填充登录信息"），应直接填入用户名与密码。
+5. 提交新密码表单后，弹出保存提示；确认后可在你的测试密码库中看到新条目。
 
 测试 KeePassXC 路径：
 1. 本机安装 KeePassXC 与 keepassxc-proxy，并在 KeePassXC 设置 → Browser Integration 中启用、允许本扩展连接。
@@ -78,7 +81,7 @@ Vaultix Browser 是一个本地优先的浏览器凭证填充器：把 Bitwarden
 | `scripting`                              | 在用户主动触发后向当前页面注入内容脚本，用于识别表单和执行填充。             |
 | `storage`                                | 保存服务地址、邮箱、锁定策略等非敏感配置；会话态存于内存。                   |
 | `nativeMessaging`                        | 与本机 keepassxc-proxy 通信，读取和写入 KeePassXC 条目。                     |
-| `contextMenus`                           | 提供右键快速填充入口。                                                       |
+| `contextMenus`                           | 在可编辑元素上提供右键快速填充；标题为固定文案，不含任何凭证内容。           |
 | `clipboardWrite`                         | 用户点击复制密码时写入剪贴板。                                               |
 | `notifications`                          | 提示锁定、保存结果等状态。                                                   |
 | `offscreen`                              | 在 MV3 service worker 中实现剪贴板 30 秒自动清空。                           |
