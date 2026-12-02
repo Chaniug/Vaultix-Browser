@@ -80,6 +80,10 @@
             placeholder="输入密码库主密码"
           />
         </label>
+        <label class="field" id="two-factor-provider-row" hidden>
+          <span>两步验证方式</span>
+          <select id="two-factor-provider"></select>
+        </label>
         <label class="field">
           <span>两步验证码 <em>如需要</em></span>
           <input
@@ -89,6 +93,10 @@
             inputmode="numeric"
             placeholder="可选"
           />
+        </label>
+        <label class="switch-row" id="two-factor-remember-row" hidden>
+          <input id="two-factor-remember" type="checkbox" />
+          <span>在这台设备上记住验证（30 天）</span>
         </label>
         <button id="unlock" class="primary-btn" type="button">登录并解锁凭证库</button>
         <p class="security-note">

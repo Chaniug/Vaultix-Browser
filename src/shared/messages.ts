@@ -80,6 +80,24 @@ export interface UnlockMessage {
   readonly type: typeof MSG.UNLOCK;
   readonly masterPassword?: string;
   readonly twoFactorCode?: string;
+  /** 2FA 方式编号（0=TOTP, 1=邮件…），缺省为 0 */
+  readonly twoFactorProvider?: number;
+  /** 用户勾选「记住本机 30 天」时为 true */
+  readonly twoFactorRemember?: boolean;
+}
+
+/** 可供 UI 展示的 2FA 方式；hint 是服务端给的掩码邮箱等，不含敏感信息 */
+export interface TwoFactorOption {
+  readonly provider: number;
+  readonly label: string;
+  readonly hint?: string;
+}
+
+export interface UnlockResponse {
+  readonly ok: boolean;
+  readonly code?: string;
+  /** 需要二次验证时列出可用方式；UI 让用户选择而不是盲试 */
+  readonly twoFactorOptions?: readonly TwoFactorOption[];
 }
 
 export interface LockMessage {
@@ -209,6 +227,7 @@ export interface PendingSaveResponse {
 export type MessageResponse =
   | SearchView
   | StatusResponse
+  | UnlockResponse
   | SaveResult
   | SaveCheckResponse
   | PendingSaveResponse

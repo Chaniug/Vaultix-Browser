@@ -7,6 +7,8 @@ import {
   type FillItemResponse,
   type PendingSaveResponse,
   type StatusResponse,
+  type TwoFactorOption,
+  type UnlockResponse,
 } from '../shared/messages.js';
 import { STRINGS } from './strings.js';
 
@@ -33,6 +35,10 @@ const siteHostEl = byId('site-host');
 const siteOptInBtn = byId('site-optin') as HTMLButtonElement;
 const masterInput = byId('master-password') as HTMLInputElement;
 const otpInput = byId('two-factor') as HTMLInputElement;
+const providerRow = byId('two-factor-provider-row');
+const providerSelect = byId('two-factor-provider') as HTMLSelectElement;
+const rememberRow = byId('two-factor-remember-row');
+const rememberInput = byId('two-factor-remember') as HTMLInputElement;
 const lockBtn = byId('lock') as HTMLButtonElement;
 const sourceTabs: Record<BackendSource, HTMLButtonElement> = {
   keepassxc: byId('source-keepassxc') as HTMLButtonElement,
@@ -374,6 +380,22 @@ async function refresh(): Promise<void> {
   if (status.canWrite) await renderSavePrompt();
 }
 
+/** 根据后台返回的可用方式填充下拉框；空数组时保持隐藏，用户仍可手动填验证码 */
+function renderTwoFactorOptions(options: readonly TwoFactorOption[]): void {
+  providerSelect.replaceChildren();
+  for (const option of options) {
+    const item = document.createElement('option');
+    item.value = String(option.provider);
+    item.textContent =
+      option.hint === undefined ? option.label : `${option.label} · ${option.hint}`;
+    providerSelect.append(item);
+  }
+  const visible = options.length > 0;
+  providerRow.hidden = !visible;
+  rememberRow.hidden = !visible;
+  if (visible) otpInput.placeholder = '输入验证码';
+}
+
 async function unlock(): Promise<void> {
   const password = masterInput.value;
   const otp = otpInput.value;
@@ -382,17 +404,37 @@ async function unlock(): Promise<void> {
     masterInput.focus();
     return;
   }
+  const provider = providerRow.hidden ? undefined : Number(providerSelect.value);
   const result = (await request({
     type: MSG.UNLOCK,
     masterPassword: password,
-    twoFactorCode: otp || undefined,
-  })) as { ok: boolean };
+    ...(otp.length > 0 ? { twoFactorCode: otp } : {}),
+    ...(provider !== undefined && Number.isFinite(provider) ? { twoFactorProvider: provider } : {}),
+    ...(!rememberInput.hidden && rememberInput.checked ? { twoFactorRemember: true } : {}),
+  })) as UnlockResponse;
+
+  // 主密码一旦发出即从内存输入域清除；验证码保留，方便用户切换方式后重试
   masterInput.value = '';
-  otpInput.value = '';
   if (!result.ok) {
-    flashStatus('登录失败，请检查主密码或验证码');
+    if (result.twoFactorOptions !== undefined && result.twoFactorOptions.length > 0) {
+      renderTwoFactorOptions(result.twoFactorOptions);
+      otpInput.focus();
+      flashStatus('需要两步验证：选择方式并输入验证码');
+      return;
+    }
+    otpInput.value = '';
+    const message =
+      result.code === 'UNSUPPORTED_KDF'
+        ? '服务端要求 Argon2 加密，当前版本暂不支持，请改用 PBKDF2 配置'
+        : result.code === 'INVALID_CREDENTIALS'
+          ? '主密码错误，请重试'
+          : '登录失败，请检查网络与服务地址';
+    flashStatus(message);
     return;
   }
+  otpInput.value = '';
+  providerRow.hidden = true;
+  rememberRow.hidden = true;
   await refresh();
 }
 

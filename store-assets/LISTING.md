@@ -7,7 +7,7 @@
 | 名称     | Vaultix Browser                                                                     |
 | 类别     | 生产力（Productivity）                                                              |
 | 语言     | 简体中文                                                                            |
-| 版本     | 0.1.0                                                                               |
+| 版本     | 0.2.0                                                                               |
 | 主页     | https://github.com/Chaniug/Vaultix-Browser                                          |
 | 隐私政策 | https://chaniug.github.io/Vaultix-Browser/privacy.html                              |
 | 上传包   | `vaultix-browser-extension.zip`（由 `npm run build` 后的 `dist/` 打包，不要用 CRX） |
@@ -27,7 +27,9 @@ Vaultix Browser 是一个本地优先的浏览器凭证填充器：把 Bitwarden
 • 双后端统一搜索：按当前站点自动匹配两个密码库中的登录项，来源清晰标注，冲突时按可配置优先级合并。
 • 一键填充：用户名、密码、TOTP 分别填充；支持 Shadow DOM 与动态表单。
 • 快捷填充：Alt+Shift+I/T/C/S 或右键菜单，一键填充登录信息 / 验证码、复制密码、打开候选列表。
-• 安全写回：表单提交后提示保存新密码，你确认后写入自己选择的密码库（Bitwarden Cipher 新建/更新、KeePassRPC set-login）。
+• 安全写回：表单提交后提示保存新密码，你确认后写入自己选择的密码库（Bitwarden Cipher 新建/更新、KeePassRPC set-login）；更新时保留原有验证码与自定义字段。
+• Bitwarden 登录：支持验证器 / 邮件 / 恢复代码等多种两步验证，token 自动刷新；可设为默认填充器。
+• 通行密钥：KeePassXC 由桌面端保管私钥；Bitwarden 由扩展内建 WebAuthn（实验性功能）。
 • 锁定策略：后台与空闲自动锁定，会话只存在浏览器内存中，关闭浏览器即失效。
 • 复制即清理：复制密码到剪贴板后 30 秒自动清空。
 

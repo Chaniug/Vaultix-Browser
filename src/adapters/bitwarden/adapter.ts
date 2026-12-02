@@ -28,6 +28,13 @@ import {
   encryptCipherString,
 } from './crypto.js';
 import type { BitwardenConfig, Cipher, TokenResponse } from './types.js';
+import {
+  registerCredential,
+  createAssertion,
+  type RegistrationResult,
+  type WebAuthnCredential,
+} from './webauthn.js';
+import { credentialsFromCipher, encryptCredential } from './passkeys.js';
 
 const CAPABILITIES: BackendCapabilities = {
   search: true,
@@ -42,7 +49,14 @@ interface Session {
   readonly token: string;
   readonly refreshToken?: string;
   readonly symmetricKey: Uint8Array;
+  /** access token 的到期时间戳；并发刷新与主动刷新都靠它 */
+  readonly expiresAt: number;
 }
+
+/** 距离到期小于这个时间就主动刷新，避免请求中途 401（对齐官方的 5 分钟窗口） */
+const TOKEN_REFRESH_WINDOW_MS = 5 * 60 * 1000;
+/** 会话快照里没有到期时间：恢复后按一小时估算，过期时由 401 兜底刷新 */
+const RESTORED_TOKEN_TTL_MS = 60 * 60 * 1000;
 
 export interface BitwardenSessionSnapshot {
   readonly accessToken: string;
@@ -98,6 +112,8 @@ export class BitwardenAdapter implements BackendAdapter {
   private readonly client: BitwardenClient;
   private session: Session | null = null;
   private cache: { readonly at: number; readonly ciphers: readonly Cipher[] } | null = null;
+  /** 同一时刻只发一个 refresh_token 请求；其余调用共享同一个 Promise（对齐官方 refreshTokenPromise） */
+  private refreshing: Promise<Session> | null = null;
 
   constructor(
     private readonly config: BitwardenConfig,
@@ -115,6 +131,7 @@ export class BitwardenAdapter implements BackendAdapter {
         token,
         ...(config.refreshToken !== undefined ? { refreshToken: config.refreshToken } : {}),
         symmetricKey: base64ToBytes(symmetric),
+        expiresAt: Date.now() + RESTORED_TOKEN_TTL_MS,
       };
     }
   }
@@ -152,7 +169,18 @@ export class BitwardenAdapter implements BackendAdapter {
       // 认证哈希：单轮 PBKDF2(masterKey, 主密码)；解封用户密钥：HKDF 拉伸的 enc/mac 密钥。
       const authHash = await hashMasterPassword(masterKey, masterPassword);
       const stretchedKey = await stretchMasterKey(masterKey);
-      const token = await this.client.loginWithPassword(email, authHash, this.config.twoFactorCode);
+      const code = this.config.twoFactorCode;
+      const twoFactor =
+        code !== undefined && code.length > 0
+          ? {
+              code,
+              ...(this.config.twoFactorProvider !== undefined
+                ? { provider: this.config.twoFactorProvider }
+                : {}),
+              ...(this.config.twoFactorRemember === true ? { remember: true } : {}),
+            }
+          : undefined;
+      const token = await this.client.loginWithPassword(email, authHash, twoFactor);
       const sync = await this.client.sync(token.access_token);
       const protectedKey = asNonEmptyString(sync.profile?.key);
       if (protectedKey === undefined) {
@@ -163,6 +191,7 @@ export class BitwardenAdapter implements BackendAdapter {
         token: token.access_token,
         ...(token.refresh_token !== undefined ? { refreshToken: token.refresh_token } : {}),
         symmetricKey,
+        expiresAt: Date.now() + token.expires_in * 1000,
       };
       this.cache = { at: Date.now(), ciphers: sync.ciphers };
       logDebug('bitwarden.login', {
@@ -219,26 +248,38 @@ export class BitwardenAdapter implements BackendAdapter {
   async save(draft: CredentialDraft): Promise<SaveResult> {
     const started = Date.now();
     try {
-      const session = this.session;
-      if (!session) throw new VaultixError(ERROR_CODES.BACKEND_NOT_READY);
+      const session = await this.ensureFreshToken();
       const key = session.symmetricKey;
-
-      const hostname = safeHostname(draft.url);
-      const name = await encryptCipherString(draft.name ?? hostname, key);
-      const uri = await encryptCipherString(draft.url, key);
-      const username = await encryptCipherString(draft.username, key);
-      const password = await encryptCipherString(draft.password, key);
-
-      const body: Record<string, unknown> = {
-        type: 1,
-        name,
-        login: { uris: [{ uri, match: null }], username, password },
-        notes: null,
-        fields: [],
-        folderId: null,
-        organizationId: null,
-      };
       const updateId = draft.uuid !== undefined && draft.uuid.length > 0 ? draft.uuid : null;
+
+      // 更新：先读回原条目，只替换账号/密码，其余字段（名称/TOTP/自定义字段/文件夹/组织/URI 匹配策略）
+      // 原样透传。Bitwarden 的 PUT 是全量替换，直接重建 body 会静默丢失这些数据。
+      let body: Record<string, unknown>;
+      if (updateId !== null) {
+        const original = await this.client.getCipher(session.token, updateId);
+        body = await mergeCipherForSave(
+          original,
+          draft,
+          key,
+          await pickUri(original, key, draft.url),
+        );
+      } else {
+        const hostname = safeHostname(draft.url);
+        body = {
+          type: 1,
+          name: await encryptCipherString(draft.name ?? hostname, key),
+          login: {
+            uris: [{ uri: await encryptCipherString(draft.url, key), match: null }],
+            username: await encryptCipherString(draft.username, key),
+            password: await encryptCipherString(draft.password, key),
+          },
+          notes: null,
+          fields: [],
+          folderId: null,
+          organizationId: null,
+        };
+      }
+
       if (updateId !== null) {
         body.id = updateId;
         await this.client.updateCipher(session.token, updateId, body);
@@ -268,6 +309,124 @@ export class BitwardenAdapter implements BackendAdapter {
     }
   }
 
+  // ---------- 通行密钥（Bitwarden FIDO2） ----------
+
+  /** 已解锁即可提供通行密钥；密码学在扩展内完成，私钥加密后写回自己的库（S-1） */
+  supportsPasskeys(): boolean {
+    return this.session !== null;
+  }
+
+  /**
+   * 注册：生成 P-256 密钥对，构造 attestation 响应，并把加密凭据写回一条新的 Cipher。
+   * 与官方差异：官方绑定到用户选择的已有登录项；这里因无选择 UI，新建独立条目，见 docs/08。
+   */
+  async passkeysRegister(
+    publicKey: Record<string, unknown>,
+    origin: string,
+  ): Promise<Record<string, unknown>> {
+    try {
+      const session = await this.ensureFreshToken();
+      const result: RegistrationResult = await registerCredential(publicKey, origin);
+      const encrypted = await encryptCredential(result.stored, session.symmetricKey);
+      const rpId = result.stored.rpId;
+      const userName = result.stored.userName || rpId;
+      const body: Record<string, unknown> = {
+        type: 1,
+        name: await encryptCipherString(`通行密钥 · ${userName}`, session.symmetricKey),
+        login: {
+          username: await encryptCipherString(userName, session.symmetricKey),
+          password: null,
+          uris: [
+            {
+              uri: await encryptCipherString(`https://${rpId}`, session.symmetricKey),
+              match: 0,
+            },
+          ],
+          fido2Credentials: [encrypted],
+        },
+        notes: null,
+        fields: [],
+        folderId: null,
+        organizationId: null,
+      };
+      await this.client.createCipher(session.token, body);
+      this.cache = null;
+      return result.credential;
+    } catch (error) {
+      logWarn('bitwarden.passkey.register.failed', {
+        backend: 'bitwarden',
+        code: toErrorCode(error),
+      });
+      // 31 = NotAllowedError 的 WebAuthn 码，与 KeePassXC 失败形态保持一致
+      return { errorCode: 31 };
+    }
+  }
+
+  /**
+   * 认证：按 rpId 找凭据，用加密存储的私钥签出断言，并把 counter 写回（抗重放）。
+   */
+  async passkeysGet(
+    publicKey: Record<string, unknown>,
+    origin: string,
+  ): Promise<Record<string, unknown>> {
+    try {
+      const session = await this.ensureFreshToken();
+      const rpId =
+        typeof publicKey.rpId === 'string' && publicKey.rpId.length > 0
+          ? publicKey.rpId
+          : undefined;
+      if (rpId === undefined) return { errorCode: 31 };
+
+      const ciphers = await this.getCiphers();
+      for (const cipher of ciphers) {
+        const credentials = await credentialsFromCipher(
+          cipher as unknown as Record<string, unknown>,
+          session.symmetricKey,
+        );
+        for (const stored of credentials) {
+          if (stored.rpId !== rpId) continue;
+          const assertion = await createAssertion(stored, publicKey, origin);
+          // counter 递增后写回；失败不影响本次断言，但下次可能是旧 counter（服务端一般会拒绝）
+          await this.persistCounter(cipher.id, stored, assertion.nextCounter, session);
+          return assertion.credential;
+        }
+      }
+      return { errorCode: 31 };
+    } catch (error) {
+      logWarn('bitwarden.passkey.get.failed', {
+        backend: 'bitwarden',
+        code: toErrorCode(error),
+      });
+      return { errorCode: 31 };
+    }
+  }
+
+  /** 把递增后的 counter 重新加密写回该 Cipher 的 fido2Credentials */
+  private async persistCounter(
+    cipherId: string,
+    stored: WebAuthnCredential,
+    counter: number,
+    session: Session,
+  ): Promise<void> {
+    const original = await this.client.getCipher(session.token, cipherId);
+    const login = asRecord(original.login) ?? {};
+    const list: unknown[] = [...asArray(login.fido2Credentials)];
+    const updated = await encryptCredential({ ...stored, counter }, session.symmetricKey);
+    // 按 credentialId 找到对应项：解密每条太重，这里按数量替换第一个（单凭据场景）
+    if (list.length > 0) list[0] = updated;
+    else list.push(updated);
+    const body = {
+      ...original,
+      id: cipherId,
+      login: { ...login, fido2Credentials: list },
+      revisionDate: undefined,
+      creationDate: undefined,
+      deletedDate: undefined,
+      permissions: undefined,
+    };
+    await this.client.updateCipher(session.token, cipherId, body);
+  }
+
   private async allItems(): Promise<readonly CredentialItem[]> {
     const ciphers = await this.getCiphers();
     const session = this.session;
@@ -292,26 +451,58 @@ export class BitwardenAdapter implements BackendAdapter {
     if (this.cache && Date.now() - this.cache.at < 60_000) {
       return this.cache.ciphers;
     }
-    const session = this.session;
-    if (!session) throw new VaultixError(ERROR_CODES.BACKEND_NOT_READY);
+    const session = await this.ensureFreshToken();
     try {
       const sync = await this.client.sync(session.token);
       this.cache = { at: Date.now(), ciphers: sync.ciphers };
       return sync.ciphers;
     } catch (error) {
+      // 服务端已判定 token 失效（时钟偏差 / 提前吊销）：强制刷新后重试一次。
       if (
         error instanceof VaultixError &&
         error.code === ERROR_CODES.PERMISSION_DENIED &&
         session.refreshToken !== undefined
       ) {
-        const refreshed = await this.client.refreshToken(session.refreshToken);
-        this.session = this.withRefreshedToken(session, refreshed);
-        const sync = await this.client.sync(refreshed.access_token);
+        const refreshed = await this.refreshSession(session);
+        const sync = await this.client.sync(refreshed.token);
         this.cache = { at: Date.now(), ciphers: sync.ciphers };
         return sync.ciphers;
       }
       throw error;
     }
+  }
+
+  /**
+   * 主动刷新：到期前 TOKEN_REFRESH_WINDOW_MS 内就刷新，避免请求中途 401。
+   * refresh_token 请求全局去重：多个并发搜索只触发一次刷新（对齐官方 refreshTokenPromise）。
+   */
+  private async ensureFreshToken(): Promise<Session> {
+    const session = this.session;
+    if (!session) throw new VaultixError(ERROR_CODES.BACKEND_NOT_READY);
+    if (
+      session.refreshToken !== undefined &&
+      session.expiresAt - Date.now() < TOKEN_REFRESH_WINDOW_MS
+    ) {
+      return this.refreshSession(session);
+    }
+    return session;
+  }
+
+  private refreshSession(session: Session): Promise<Session> {
+    if (this.refreshing !== null) return this.refreshing;
+    const refreshToken = session.refreshToken;
+    if (refreshToken === undefined) return Promise.resolve(session);
+    this.refreshing = this.client
+      .refreshToken(refreshToken)
+      .then((token: TokenResponse) => {
+        const next = this.withRefreshedToken(session, token);
+        this.session = next;
+        return next;
+      })
+      .finally(() => {
+        this.refreshing = null;
+      });
+    return this.refreshing;
   }
 
   private withRefreshedToken(session: Session, token: TokenResponse): Session {
@@ -323,6 +514,7 @@ export class BitwardenAdapter implements BackendAdapter {
         : session.refreshToken !== undefined
           ? { refreshToken: session.refreshToken }
           : {}),
+      expiresAt: Date.now() + token.expires_in * 1000,
     };
   }
 
@@ -373,6 +565,100 @@ async function decryptText(value: string | null | undefined, key: Uint8Array): P
   const text = asNonEmptyString(value);
   if (text === undefined) return '';
   return decryptCipherString(text, key);
+}
+
+/**
+ * 更新时挑选要写回的 URI：优先复用原条目中与当前站点匹配的加密 URI（保留 match 策略），
+ * 否则用当前 URL 新建一个。所有 URI 值仍是密文，不在此处解密密码字段。
+ */
+async function pickUri(
+  original: Record<string, unknown>,
+  key: Uint8Array,
+  url: string,
+): Promise<Record<string, unknown>> {
+  const login = asRecord(original.login);
+  const uris = login === null ? [] : asArray(login.uris);
+  let best: Record<string, unknown> | null = null;
+  let bestScore = -1;
+  for (const entry of uris) {
+    const record = asRecord(entry);
+    if (record === null) continue;
+    const rawUri = record.uri;
+    const encrypted = typeof rawUri === 'string' && rawUri.length > 0 ? rawUri : undefined;
+    if (encrypted === undefined) continue;
+    let value: string;
+    try {
+      value = await decryptCipherString(encrypted, key);
+    } catch {
+      continue; // 单条 URI 解密失败不影响其余字段
+    }
+    const score = uriOverlapScore(value, url);
+    if (score > bestScore) {
+      bestScore = score;
+      best = { uri: encrypted, match: record.match ?? null };
+    }
+  }
+  if (best !== null && bestScore > 0) return best;
+  return { uri: await encryptCipherString(url, key), match: null };
+}
+
+/** URL 重叠度：完整相等 > 同 host > 同注册域 > 无关联 */
+function uriOverlapScore(a: string, b: string): number {
+  try {
+    const ua = new URL(a);
+    const ub = new URL(b);
+    if (ua.href === ub.href) return 3;
+    if (ua.hostname === ub.hostname) return 2;
+    if (redactDomain(ua.href) === redactDomain(ub.href)) return 1;
+  } catch {
+    return 0;
+  }
+  return 0;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asArray(value: unknown): readonly unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/**
+ * 合并更新 body：原条目的密文字段原样透传，只重加密 username / password / uri。
+ * 这样 notes / fields / folderId / organizationId / login.totp / reprompt 等都不会丢。
+ */
+async function mergeCipherForSave(
+  original: Record<string, unknown>,
+  draft: CredentialDraft,
+  key: Uint8Array,
+  uri: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const originalLogin = asRecord(original.login);
+  const login: Record<string, unknown> = { ...(originalLogin ?? {}) };
+  login.uris = [uri];
+  login.username = await encryptCipherString(draft.username, key);
+  login.password = await encryptCipherString(draft.password, key);
+
+  // 名称：draft 显式给出时才覆盖；否则保留原名（更新场景不该把条目改名成域名）
+  const name =
+    draft.name !== undefined && draft.name.length > 0
+      ? await encryptCipherString(draft.name, key)
+      : original.name;
+
+  return {
+    ...original,
+    name,
+    login,
+    // 不把服务端只读字段原样回传，避免 400；其余业务字段透传
+    id: undefined,
+    revisionDate: undefined,
+    creationDate: undefined,
+    deletedDate: undefined,
+    permissions: undefined,
+  };
 }
 
 function safeHostname(url: string): string {

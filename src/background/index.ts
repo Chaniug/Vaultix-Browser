@@ -34,7 +34,7 @@ import {
   type KeePassAssociation,
   type KeePassRpcAdapter,
 } from '../adapters/keepassrpc/index.js';
-import { ERROR_CODES, toErrorCode } from '../shared/errors.js';
+import { ERROR_CODES, toErrorCode, TwoFactorRequiredError } from '../shared/errors.js';
 import { logDebug, logWarn } from '../shared/logger.js';
 import { redactDomain } from '../shared/url.js';
 import {
@@ -46,6 +46,8 @@ import {
   type PageSuggestionsResponse,
   type SaveCheckResponse,
   type StatusResponse,
+  type TwoFactorOption,
+  type UnlockResponse,
 } from '../shared/messages.js';
 
 interface StoredSettings {
@@ -352,12 +354,34 @@ async function copyToClipboard(text: string): Promise<void> {
   await chrome.runtime.sendMessage({ type: MSG.COPY, text, ttlMs: CLIPBOARD_TTL_MS });
 }
 
+/** 2FA provider 编号 → UI 文案。编号与官方 TwoFactorProviderType 一致。 */
+const TWO_FACTOR_LABELS: Readonly<Record<number, string>> = {
+  0: '验证器应用（TOTP）',
+  1: '邮件验证码',
+  2: 'Duo',
+  3: 'YubiKey',
+  5: '记住本机的设备',
+  6: '组织 Duo',
+  7: '通行密钥（WebAuthn）',
+  8: '恢复代码',
+};
+
+function twoFactorOptions(error: TwoFactorRequiredError): readonly TwoFactorOption[] {
+  return error.providers.map((entry) => ({
+    provider: entry.provider,
+    label: TWO_FACTOR_LABELS[entry.provider] ?? `验证方式 ${String(entry.provider)}`,
+    ...(entry.hint !== undefined ? { hint: entry.hint } : {}),
+  }));
+}
+
 async function handleUnlock(message: {
   readonly masterPassword?: string;
   readonly twoFactorCode?: string;
-}): Promise<{ ok: boolean }> {
+  readonly twoFactorProvider?: number;
+  readonly twoFactorRemember?: boolean;
+}): Promise<UnlockResponse> {
   if (!settings.serverUrl || !settings.email || !message.masterPassword) {
-    return { ok: false };
+    return { ok: false, code: ERROR_CODES.INVALID_CREDENTIALS };
   }
   try {
     bitwarden = createBitwardenAdapter({
@@ -366,6 +390,10 @@ async function handleUnlock(message: {
       email: settings.email,
       masterPassword: message.masterPassword,
       ...(message.twoFactorCode !== undefined ? { twoFactorCode: message.twoFactorCode } : {}),
+      ...(message.twoFactorProvider !== undefined
+        ? { twoFactorProvider: message.twoFactorProvider }
+        : {}),
+      ...(message.twoFactorRemember === true ? { twoFactorRemember: true } : {}),
     });
     await bitwarden.login();
     const snapshot = bitwarden.exportSession();
@@ -376,8 +404,13 @@ async function handleUnlock(message: {
     await persistLock(true);
     return { ok: true };
   } catch (error) {
-    logWarn('background.unlock.failed', { code: toErrorCode(error) });
-    return { ok: false };
+    const code = toErrorCode(error);
+    logWarn('background.unlock.failed', { backend: 'bitwarden', code });
+    // 2FA 需要把可用方式带回 UI，让用户选择 TOTP / 邮件，而不是只提示笼统失败
+    if (error instanceof TwoFactorRequiredError) {
+      return { ok: false, code, twoFactorOptions: twoFactorOptions(error) };
+    }
+    return { ok: false, code };
   }
 }
 
@@ -675,22 +708,48 @@ async function handlePasskey(
     return { ok: false, fallback: true };
 
   await ensureAdapters();
-  if (keepass === null || !keepass.supportsPasskeys()) return { ok: false, fallback: true };
+
+  // 优先用桌面端 KeePassXC（私钥留在桌面）；不可用时回落到 Bitwarden 扩展内密码学。
+  // 两条路径都只收「来源 + options」，明文私钥不会进入 UI（S-4）。
+  interface PasskeyProvider {
+    readonly backend: 'keepassxc' | 'bitwarden';
+    readonly invoke: (kind: 'register' | 'get') => Promise<Record<string, unknown>>;
+  }
+  let provider: PasskeyProvider | null = null;
+  if (keepass !== null && keepass.supportsPasskeys()) {
+    const kp = keepass;
+    provider = {
+      backend: 'keepassxc',
+      invoke: (k) =>
+        k === 'register' ? kp.passkeysRegister(options, origin) : kp.passkeysGet(options, origin),
+    };
+  } else if (bitwarden !== null && bitwarden.supportsPasskeys()) {
+    const bw = bitwarden;
+    provider = {
+      backend: 'bitwarden',
+      invoke: (k) =>
+        k === 'register' ? bw.passkeysRegister(options, origin) : bw.passkeysGet(options, origin),
+    };
+  }
+  if (provider === null) return { ok: false, fallback: true };
 
   try {
-    const payload =
-      kind === 'register'
-        ? await keepass.passkeysRegister(options, origin)
-        : await keepass.passkeysGet(options, origin);
+    const payload = await provider.invoke(kind);
     const rawCode = payload.errorCode;
     if (rawCode !== undefined) {
       const code = typeof rawCode === 'number' ? rawCode : Number(rawCode);
-      logWarn('background.passkey.failed', { backend: 'keepassxc', code: toErrorCode(undefined) });
+      logWarn('background.passkey.failed', {
+        backend: provider.backend,
+        code: toErrorCode(undefined),
+      });
       return { ok: false, errorCode: Number.isFinite(code) ? code : 31 };
     }
     return { ok: true, credential: payload };
   } catch (error) {
-    logWarn('background.passkey.failed', { backend: 'keepassxc', code: toErrorCode(error) });
+    logWarn('background.passkey.failed', {
+      backend: provider.backend,
+      code: toErrorCode(error),
+    });
     return { ok: false, errorCode: 31 };
   }
 }
@@ -752,7 +811,10 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           break;
         case MSG.PASSKEY_AVAILABLE:
           await ensureAdapters();
-          sendResponse({ available: keepass?.supportsPasskeys() === true });
+          sendResponse({
+            available:
+              keepass?.supportsPasskeys() === true || bitwarden?.supportsPasskeys() === true,
+          });
           break;
         case MSG.PASSKEY_REGISTER:
           sendResponse(await handlePasskey('register', raw.options, sender));

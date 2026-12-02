@@ -69,6 +69,14 @@ function installSaveFetchStub(sym) {
       body = { profile: { key: protectedKey(sym) }, ciphers: [] };
     } else if (url.endsWith('/api/ciphers') && init.method === 'POST') {
       body = { id: 'new-cipher-id' };
+    } else if (url.includes('/api/ciphers/') && (init.method ?? 'GET') === 'GET') {
+      // 更新前读取原条目，用于字段保真合并；此处只需有效形状，不做解密断言
+      body = {
+        id: url.split('/').at(-1),
+        type: 1,
+        name: '2.placeholder',
+        login: { username: '2.placeholder', password: '2.placeholder', uris: [] },
+      };
     } else if (url.includes('/api/ciphers/') && init.method === 'PUT') {
       body = {};
     } else {

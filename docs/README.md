@@ -8,6 +8,7 @@
 - **页面内填充与通行密钥已落地**（2026-11-25）：按站点授权的浮层 / 自动填充 / 保存提示条；
   KeePassXC 通行密钥（主世界中继，密码学由 KeePassXC 完成）。Bitwarden 通行密钥待后续批次，原因见 `08`。
 - **快捷动作已落地**：键盘快捷键（Alt+Shift+I/T/C/S）与右键菜单复用统一填充服务，明文不进入 UI；命令 / 菜单 id 与 manifest 的一致性有单测覆盖（见 `06`）。
+- **Bitwarden 服务完善**（P6）：2FA 方式选择 + token 主动刷新 / 并发去重、保存写回字段保真、默认填充器引导；Bitwarden 通行密钥为实验性（扩展内建 WebAuthn，未经真实服务端验证，见 `05` / `08`）。
 - 门禁：G1~G7 均可单独运行且全绿（`npm run gate:g1` … `npm run gate:g7`）。
 - 已确认的硬约束：
   - **许可证**：上游 KeePassXC-Browser 与 bitwarden/clients 均为 GPL-3.0 → 本项目同协议。

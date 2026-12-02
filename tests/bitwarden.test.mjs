@@ -268,3 +268,257 @@ test('会话快照可恢复为就绪适配器（密钥仅内存态）', async ()
     stub.restore();
   }
 });
+
+/** 自定义 token 响应的 fetch stub：可模拟 2FA / 错误 / 刷新计数 */
+function installTokenStub(tokenResponder) {
+  const original = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    seen.push({ url, init });
+    if (url.includes('/api/accounts/prelogin')) {
+      return new Response(JSON.stringify({ kdf: 0, kdfIterations: ITERATIONS }), { status: 200 });
+    }
+    if (url.includes('/connect/token')) return tokenResponder(new URLSearchParams(init.body), seen);
+    return new Response('not found', { status: 404 });
+  };
+  return { seen, restore: () => (globalThis.fetch = original) };
+}
+
+test('2FA 响应解析：新版 two_factor_providers 与旧版数组都能带出方式列表', async () => {
+  const { TwoFactorRequiredError } = await import('../.test-build/src/shared/errors.js');
+  const stub = installTokenStub(
+    () =>
+      new Response(
+        JSON.stringify({
+          error: 'two_factor_required',
+          two_factor_providers: { 0: null, 1: 'a***@example.com' },
+        }),
+        { status: 400 },
+      ),
+  );
+  try {
+    const client = new BitwardenClient('https://vault.example.test', 'vaultwarden');
+    await assert.rejects(
+      () => client.loginWithPassword(EMAIL, 'auth-hash'),
+      (error) => {
+        assert.ok(error instanceof TwoFactorRequiredError);
+        assert.equal(error.code, 'TWO_FACTOR_REQUIRED');
+        assert.deepEqual(
+          error.providers.map((p) => p.provider),
+          [0, 1],
+        );
+        assert.equal(error.providers[1].hint, 'a***@example.com');
+        return true;
+      },
+    );
+  } finally {
+    stub.restore();
+  }
+
+  const stub2 = installTokenStub(
+    () =>
+      new Response(JSON.stringify({ error: 'two_factor_required', TwoFactorProviders: [0, 8] }), {
+        status: 400,
+      }),
+  );
+  try {
+    const client = new BitwardenClient('https://vault.example.test', 'vaultwarden');
+    await assert.rejects(
+      () => client.loginWithPassword(EMAIL, 'auth-hash'),
+      (error) => error.providers?.[1]?.provider === 8,
+    );
+  } finally {
+    stub2.restore();
+  }
+});
+
+test('非 2FA 的 400 映射为 INVALID_CREDENTIALS，不再误报验证码', async () => {
+  const stub = installTokenStub(
+    () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 }),
+  );
+  try {
+    const client = new BitwardenClient('https://vault.example.test', 'vaultwarden');
+    await assert.rejects(
+      () => client.loginWithPassword(EMAIL, 'bad-hash'),
+      (error) => error.code === 'INVALID_CREDENTIALS',
+    );
+  } finally {
+    stub.restore();
+  }
+});
+
+test('指定 2FA provider 与记住本机时字段正确', async () => {
+  const stub = installTokenStub(
+    () =>
+      new Response(JSON.stringify({ access_token: 't', expires_in: 3600, token_type: 'Bearer' }), {
+        status: 200,
+      }),
+  );
+  try {
+    const client = new BitwardenClient('https://vault.example.test', 'vaultwarden');
+    await client.loginWithPassword(EMAIL, 'auth-hash', {
+      code: '999999',
+      provider: 1,
+      remember: true,
+    });
+    const call = stub.seen.find((entry) => entry.url.includes('/connect/token'));
+    const form = new URLSearchParams(call.init.body);
+    assert.equal(form.get('twoFactorProvider'), '1');
+    assert.equal(form.get('twoFactorRemember'), '1');
+    assert.equal(form.get('twoFactorToken'), '999999');
+  } finally {
+    stub.restore();
+  }
+});
+
+test('Argon2 KDF 明确报 UNSUPPORTED_KDF', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ kdf: 1, kdfIterations: 3, kdfMemory: 64 }), { status: 200 });
+  try {
+    const client = new BitwardenClient('https://vault.example.test', 'vaultwarden');
+    await assert.rejects(
+      () => client.prelogin(EMAIL),
+      (error) => error.code === 'UNSUPPORTED_KDF',
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('sync 收到 401（token 提前失效）时刷新一次并重试成功', async () => {
+  const original = globalThis.fetch;
+  let syncCount = 0;
+  let refreshCount = 0;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    const form = init?.body ? new URLSearchParams(init.body) : null;
+    if (url.includes('/api/accounts/prelogin'))
+      return new Response(JSON.stringify({ kdf: 0, kdfIterations: ITERATIONS }), { status: 200 });
+    if (url.includes('/connect/token') && form?.get('grant_type') === 'password')
+      return new Response(
+        JSON.stringify({
+          access_token: 'old-token',
+          refresh_token: 'rt-1',
+          expires_in: 3600,
+          token_type: 'Bearer',
+        }),
+        { status: 200 },
+      );
+    if (url.includes('/connect/token') && form?.get('grant_type') === 'refresh_token') {
+      refreshCount += 1;
+      return new Response(
+        JSON.stringify({ access_token: 'new-token', expires_in: 3600, token_type: 'Bearer' }),
+        { status: 200 },
+      );
+    }
+    if (url.includes('/api/sync')) {
+      syncCount += 1;
+      if (syncCount === 1) return new Response('unauthorized', { status: 401 });
+      return new Response(
+        JSON.stringify({
+          profile: { key: protectedKey(MASTER_KEY, SYMMETRIC_KEY) },
+          ciphers: [
+            {
+              id: 'c1',
+              name: encString('After Refresh'),
+              login: {
+                username: encString('u'),
+                password: encString('p'),
+                uris: [{ uri: encString('https://a.example.com'), match: 0 }],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response('not found', { status: 404 });
+  };
+  try {
+    // 从会话快照恢复：跳过 login 内部的 sync，让第一次 sync 就命中 401 的场景可控
+    const adapter = createBitwardenAdapter({
+      serverUrl: 'https://vault.example.test',
+      mode: 'vaultwarden',
+      accessToken: 'old-token',
+      refreshToken: 'rt-1',
+      symmetricKey: Buffer.from(SYMMETRIC_KEY).toString('base64'),
+    });
+    const items = await adapter.search({ url: 'https://a.example.com' });
+    assert.equal(items.length, 1);
+    assert.equal(items[0].name, 'After Refresh');
+    assert.equal(refreshCount, 1);
+    assert.equal(syncCount, 2);
+    assert.equal(adapter.exportSession().accessToken, 'new-token');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('更新 Cipher 时保留 TOTP / 自定义字段 / 文件夹 / 组织 / URI 匹配策略', async () => {
+  const original = globalThis.fetch;
+  let putBody = null;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes('/api/ciphers/cipher-1') && (init?.method ?? 'GET') === 'GET') {
+      return new Response(
+        JSON.stringify({
+          id: 'cipher-1',
+          type: 1,
+          name: encString('Work Mail'),
+          notes: encString('keep me'),
+          folderId: 'folder-1',
+          organizationId: 'org-1',
+          fields: [{ name: encString('API'), value: encString('secret'), type: 1 }],
+          login: {
+            username: encString('old-user'),
+            password: encString('old-pass'),
+            totp: encString('JBSWY3DPEHPK3PXP'),
+            uris: [{ uri: encString('https://mail.example.com'), match: 2 }],
+          },
+          revisionDate: '2026-01-01T00:00:00Z',
+        }),
+        { status: 200 },
+      );
+    }
+    if (url.includes('/api/ciphers/cipher-1') && init?.method === 'PUT') {
+      putBody = JSON.parse(init.body);
+      return new Response('{}', { status: 200 });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  try {
+    const adapter = createBitwardenAdapter({
+      serverUrl: 'https://vault.example.test',
+      mode: 'vaultwarden',
+      accessToken: 'test-access-token',
+      symmetricKey: Buffer.from(SYMMETRIC_KEY).toString('base64'),
+    });
+    const result = await adapter.save({
+      url: 'https://mail.example.com/login',
+      username: 'new-user',
+      password: 'rotated',
+      uuid: 'cipher-1',
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.created, false);
+    assert.ok(putBody);
+    assert.equal(putBody.id, 'cipher-1');
+    assert.equal(putBody.folderId, 'folder-1');
+    assert.equal(putBody.organizationId, 'org-1');
+    assert.equal(putBody.fields.length, 1);
+    assert.equal(putBody.login.uris[0].match, 2);
+    assert.equal(putBody.revisionDate, undefined);
+    // 新用户名/密码确实是重新加密后的密文（不再是原文）
+    assert.notEqual(putBody.login.username, 'new-user');
+    assert.notEqual(putBody.login.password, 'rotated');
+    assert.equal(await decryptCipherString(putBody.login.username, SYMMETRIC_KEY), 'new-user');
+    assert.equal(await decryptCipherString(putBody.login.password, SYMMETRIC_KEY), 'rotated');
+    // 保留的字段仍是有效密文
+    assert.equal(await decryptCipherString(putBody.notes, SYMMETRIC_KEY), 'keep me');
+    assert.equal(await decryptCipherString(putBody.login.totp, SYMMETRIC_KEY), 'JBSWY3DPEHPK3PXP');
+  } finally {
+    globalThis.fetch = original;
+  }
+});

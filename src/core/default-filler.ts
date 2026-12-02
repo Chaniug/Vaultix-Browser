@@ -1,0 +1,40 @@
+/**
+ * 「设为默认填充器」引导的纯数据层。
+ *
+ * 技术事实：Chrome / Firefox 都没有给扩展提供「把自己设为系统默认密码管理器」的 API。
+ * Bitwarden 的做法是引导用户到浏览器设置里关闭内置密码保存，再靠扩展自己的自动填充兜底。
+ * chrome.privacy.services.passwordSavingEnabled 在新版 Chrome 已弃用，且申请 privacy 权限
+ * 会触发商店严格审核，因此本项目只提供可复制的步骤引导，不申请额外权限。
+ */
+export interface FillerStep {
+  readonly browser: string;
+  readonly steps: readonly string[];
+  /** 让用户自行粘贴到地址栏的浏览器设置地址 */
+  readonly settingsUrl: string;
+}
+
+export const DEFAULT_FILLER_STEPS: readonly FillerStep[] = [
+  {
+    browser: 'Chrome / Edge',
+    steps: [
+      '打开浏览器设置 → 自动填充和密码 → 密码管理器',
+      '关闭「提供保存密码」和「自动填充密码」',
+      '回到本站，用 Vaultix 的图标或快捷键填充',
+    ],
+    settingsUrl: 'chrome://settings/passwords',
+  },
+  {
+    browser: 'Firefox',
+    steps: [
+      '打开设置 → 隐私与安全 → 表单与密码',
+      '取消勾选「保存登录信息」和「自动填充登录信息」',
+      '回到本站，用 Vaultix 的图标或快捷键填充',
+    ],
+    settingsUrl: 'about:preferences#privacy',
+  },
+];
+
+/** 只有用户未主动关闭提示、且尚未记录「已设置」时才展示引导 */
+export function shouldShowDefaultFillerHint(dismissed: boolean, configured: boolean): boolean {
+  return !dismissed && !configured;
+}

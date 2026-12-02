@@ -25,7 +25,24 @@
 7. 字段字符串 `2.iv.ciphertext.mac`：先验 HMAC-SHA256（恒定时间比较），再 AES-256-CBC 解密。
 
 全部基于 Web Crypto API，无 WASM / 远程代码（M-4）。主密码与对称密钥只在内存，
-会话快照只写入 `chrome.storage.session`（S-1），401 时尝试 refresh token 一次。
+会话快照只写入 `chrome.storage.session`（S-1）。
+
+### 2FA 与 token 刷新
+
+- prelogin 返回 `kdf === 1`（Argon2id）时明确报 `UNSUPPORTED_KDF`——当前轻量构建不含 WASM，
+  不伪装成「密码错误」让用户瞎猜。
+- Identity 返回 400 时**按响应体**识别 2FA：兼容新版 `two_factor_providers` 对象与旧版
+  `TwoFactorProviders` 数组，把可用方式（TOTP / 邮件 / Duo / 恢复代码…）带回 UI 供选择；
+  不再把任何 400 都猜成「需要验证码」。支持 `twoFactorRemember`（记住本机 30 天，需用户勾选）。
+- access token 到期前 5 分钟主动刷新；多个并发请求共享同一个 refresh Promise（对齐官方
+  `refreshTokenPromise`）；服务端提前吊销（401）时强制刷新并重试一次。
+
+## 2.5 保存写回（DEC-010）
+
+`save()` 更新已有条目时先 `GET /api/ciphers/{id}` 读回原文，再只重加密 username / password / URI，
+其余字段（`notes` / `fields` / `folderId` / `organizationId` / `login.totp` / URI `match` 策略）
+原样透传。Bitwarden 的 `PUT` 是全量替换，直接重建 body 会静默丢失这些数据。
+URI 选择按「完整 URL > 同 host > 同注册域」打分，复用原文匹配策略；服务端只读字段不回传。
 
 ## 3. 条目映射与 URI 匹配
 
@@ -40,7 +57,12 @@ URI 匹配支持 domain、host、exact、startsWith、regex、never；正则长�
 - AES-256-CBC + HMAC 字段解密与篡改检测；
 - 模拟 Client API 完成登录 → sync → 解密 → URI 匹配，覆盖 Vaultwarden 端点；
 - 官方云 / Vaultwarden 端点配置切换与 HTTP 拒绝；
-- 会话快照恢复为就绪适配器。
+- 会话快照恢复为就绪适配器；
+- 2FA 响应解析（新版对象 / 旧版数组）、provider 字段与 remember、非 2FA 的 400 映射、Argon2 拒绝；
+- 401 刷新一次并重试成功；
+- 更新 Cipher 时 TOTP / 自定义字段 / 文件夹 / 组织 / URI 匹配策略全部保留。
+
+通行密钥的协议测试另见 `tests/bitwarden-passkeys.test.mjs` 与 `docs/08`。
 
 ---
 

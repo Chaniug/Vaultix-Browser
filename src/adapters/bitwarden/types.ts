@@ -21,6 +21,10 @@ export interface BitwardenConfig {
   readonly kdfIterations?: number;
   /** 一次性验证码（2FA） */
   readonly twoFactorCode?: string;
+  /** 2FA 方式编号（见 TWO_FACTOR_PROVIDERS），默认 Authenticator(0) */
+  readonly twoFactorProvider?: number;
+  /** 是否请求「记住本机 30 天」；仅在用户明确勾选时为 true */
+  readonly twoFactorRemember?: boolean;
   /** 请求超时，默认 15000ms */
   readonly timeoutMs?: number;
 }
@@ -67,6 +71,31 @@ export interface SyncResponse {
 }
 
 export interface PreloginResponse {
+  /** 0 = PBKDF2-SHA256；1 = Argon2id（当前构建不含 WASM，不支持） */
   readonly kdf: number;
   readonly kdfIterations: number;
+  readonly kdfMemory?: number;
+  readonly kdfParallelism?: number;
+}
+
+/** Bitwarden Identity 在 2FA 未完成时返回的可用方式。编号与官方 TwoFactorProviderType 一致。 */
+export const TWO_FACTOR_PROVIDERS = {
+  Authenticator: 0,
+  Email: 1,
+  Duo: 2,
+  YubiKey: 3,
+  U2f: 4,
+  Remember: 5,
+  OrganizationDuo: 6,
+  WebAuthn: 7,
+  RecoveryCode: 8,
+} as const;
+
+/** 二次验证提交参数；provider 缺省为 TOTP，保持既有调用兼容 */
+export interface TwoFactorToken {
+  readonly code: string;
+  /** 见 TWO_FACTOR_PROVIDERS；默认 Authenticator(0) */
+  readonly provider?: number;
+  /** 是否请求「记住本机 30 天」 */
+  readonly remember?: boolean;
 }

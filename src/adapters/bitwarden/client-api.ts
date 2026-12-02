@@ -2,7 +2,12 @@
  * Bitwarden Client API 薄客户端：官方云与 Vaultwarden 共用同一套代码，仅 endpoints 不同（DEC-002）。
  * S-3：地址集中在此模块构造并强制 HTTPS；S-2：错误只映射为稳定码，不回显响应体。
  */
-import { ERROR_CODES, VaultixError } from '../../shared/errors.js';
+import {
+  ERROR_CODES,
+  TwoFactorRequiredError,
+  VaultixError,
+  type TwoFactorProviderInfo,
+} from '../../shared/errors.js';
 import { assertHttpsOrLoopback } from '../../shared/url.js';
 import type {
   BitwardenEndpoints,
@@ -10,6 +15,7 @@ import type {
   PreloginResponse,
   SyncResponse,
   TokenResponse,
+  TwoFactorToken,
 } from './types.js';
 
 export const CLOUD_ENDPOINTS: Omit<BitwardenEndpoints, 'origin'> = {
@@ -41,6 +47,45 @@ interface RequestOptions {
   readonly token?: string;
   readonly form?: Record<string, string>;
   readonly json?: Record<string, unknown>;
+  /** token 端点：400 时尝试解析 2FA providers 再决定错误类型 */
+  readonly twoFactorAware?: boolean;
+}
+
+/**
+ * 解析 Identity 的 2FA 响应。兼容两种形态：
+ *  - 新版 `two_factor_providers`: { "0": null, "1": "a***@x.com" }
+ *  - 旧版 `TwoFactorProviders`: [0, 1]
+ * 返回 null 表示不是 2FA 响应，按普通凭据错误处理。S-2：hint 只做展示，不进日志。
+ */
+function parseTwoFactorProviders(body: unknown): readonly TwoFactorProviderInfo[] | null {
+  if (typeof body !== 'object' || body === null) return null;
+  const data = body as Record<string, unknown>;
+  const error = data.error;
+  if (error !== 'two_factor_required' && error !== 'invalid_grant') {
+    // 老服务端可能不带 error 字段，但带 providers 数组
+    if (data.TwoFactorProviders === undefined && data.two_factor_providers === undefined) {
+      return null;
+    }
+  }
+  const out: TwoFactorProviderInfo[] = [];
+  const modern = data.two_factor_providers;
+  if (typeof modern === 'object' && modern !== null && !Array.isArray(modern)) {
+    for (const [key, value] of Object.entries(modern as Record<string, unknown>)) {
+      const provider = Number(key);
+      if (!Number.isInteger(provider) || provider < 0 || provider > 8) continue;
+      const hint =
+        typeof value === 'string' && value.length > 0 && value.length <= 128 ? value : undefined;
+      out.push(hint === undefined ? { provider } : { provider, hint });
+    }
+  }
+  const legacy = data.TwoFactorProviders;
+  if (Array.isArray(legacy)) {
+    for (const value of legacy) {
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 8) continue;
+      if (!out.some((entry) => entry.provider === value)) out.push({ provider: value });
+    }
+  }
+  return out.length > 0 ? out : null;
 }
 
 export class BitwardenClient {
@@ -59,10 +104,19 @@ export class BitwardenClient {
     const data = await this.requestJson<Record<string, unknown>>(url);
     const kdf = typeof data.kdf === 'number' ? data.kdf : 0;
     const iterations = data.kdfIterations;
-    if (kdf !== 0 || typeof iterations !== 'number') {
+    if (typeof iterations !== 'number' || iterations <= 0 || iterations > 10_000_000) {
       throw new VaultixError(ERROR_CODES.PROTOCOL_MISMATCH);
     }
-    return { kdf, kdfIterations: iterations };
+    // Argon2id 需要 WASM 实现，当前轻量构建不包含。明确报 UNSUPPORTED_KDF，
+    // 而不是伪装成 PROTOCOL_MISMATCH 让用户以为服务端坏了。
+    if (kdf === 1) throw new VaultixError(ERROR_CODES.UNSUPPORTED_KDF);
+    if (kdf !== 0) throw new VaultixError(ERROR_CODES.PROTOCOL_MISMATCH);
+    return {
+      kdf,
+      kdfIterations: iterations,
+      ...(typeof data.kdfMemory === 'number' ? { kdfMemory: data.kdfMemory } : {}),
+      ...(typeof data.kdfParallelism === 'number' ? { kdfParallelism: data.kdfParallelism } : {}),
+    };
   }
 
   async loginWithApiKey(clientId: string, clientSecret: string): Promise<TokenResponse> {
@@ -78,7 +132,7 @@ export class BitwardenClient {
   async loginWithPassword(
     email: string,
     stretchedKeyBase64: string,
-    twoFactorCode?: string,
+    twoFactor?: TwoFactorToken | string,
   ): Promise<TokenResponse> {
     const form: Record<string, string> = {
       grant_type: 'password',
@@ -88,11 +142,14 @@ export class BitwardenClient {
       username: email,
       password: stretchedKeyBase64,
     };
-    if (twoFactorCode !== undefined) {
-      // 与 bitwarden/clients 的 TokenRequest.toIdentityToken() 保持一致。
-      form.twoFactorToken = twoFactorCode;
-      form.twoFactorProvider = '0'; // Authenticator（TOTP）
-      form.twoFactorRemember = '0';
+    // 兼容旧的字符串调用：等价于 TOTP + 不记住本机
+    const token: TwoFactorToken | undefined =
+      typeof twoFactor === 'string' ? { code: twoFactor } : twoFactor;
+    if (token !== undefined && token.code.length > 0) {
+      // 字段名与 bitwarden/clients 的 TokenRequest.toIdentityToken() 一致。
+      form.twoFactorToken = token.code;
+      form.twoFactorProvider = String(token.provider ?? 0);
+      form.twoFactorRemember = token.remember === true ? '1' : '0';
     }
     return this.tokenRequest(form);
   }
@@ -135,7 +192,15 @@ export class BitwardenClient {
     return { id: data.id };
   }
 
-  /** 更新已有 Cipher（PUT 全量替换） */
+  /** 读取单条 Cipher（更新前合并用，避免 PUT 全量替换丢失字段） */
+  async getCipher(token: string, id: string): Promise<Record<string, unknown>> {
+    return this.requestJson<Record<string, unknown>>(
+      `${this.endpoints.apiBase}/api/ciphers/${encodeURIComponent(id)}`,
+      { token },
+    );
+  }
+
+  /** 更新已有 Cipher（PUT 全量替换；调用方须先 getCipher 合并） */
   async updateCipher(token: string, id: string, body: Record<string, unknown>): Promise<void> {
     await this.requestJson<Record<string, unknown>>(
       `${this.endpoints.apiBase}/api/ciphers/${encodeURIComponent(id)}`,
@@ -159,6 +224,7 @@ export class BitwardenClient {
     const data = await this.requestJson<Record<string, unknown>>(url, {
       method: 'POST',
       form,
+      twoFactorAware: true,
     });
     const token = data.access_token;
     if (typeof token !== 'string' || token.length === 0) {
@@ -199,6 +265,17 @@ export class BitwardenClient {
         signal: controller.signal,
       });
       if (!response.ok) {
+        if (options.twoFactorAware && response.status === 400) {
+          // 2FA 响应体必须在这里读：一旦抛出，Response 就被消费掉了。
+          try {
+            const body: unknown = await response.json();
+            const providers = parseTwoFactorProviders(body);
+            if (providers !== null) throw new TwoFactorRequiredError(providers);
+          } catch (error) {
+            if (error instanceof TwoFactorRequiredError) throw error;
+            // 解析失败不当成 2FA：继续走下面的通用错误映射
+          }
+        }
         throw this.mapHttpError(response.status, options.method);
       }
       return (await response.json()) as T;
@@ -216,8 +293,10 @@ export class BitwardenClient {
         method === 'POST' ? ERROR_CODES.INVALID_CREDENTIALS : ERROR_CODES.PERMISSION_DENIED,
       );
     }
+    // 400 可能是 2FA、密码错误、字段校验失败。2FA 已在 requestJson 里按响应体识别；
+    // 这里不再一律猜成 TWO_FACTOR_REQUIRED——那会让真正的密码错误也提示验证码。
     if (status === 400 && method === 'POST') {
-      return new VaultixError(ERROR_CODES.TWO_FACTOR_REQUIRED);
+      return new VaultixError(ERROR_CODES.INVALID_CREDENTIALS);
     }
     return new VaultixError(ERROR_CODES.NETWORK_ERROR);
   }

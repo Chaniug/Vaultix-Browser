@@ -10,12 +10,21 @@ export const ERROR_CODES = {
   DECRYPT_FAILED: 'DECRYPT_FAILED',
   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
   TWO_FACTOR_REQUIRED: 'TWO_FACTOR_REQUIRED',
+  /** 服务端要求 Argon2 KDF，当前构建不含 WASM，明确告知而不是伪装成密码错误 */
+  UNSUPPORTED_KDF: 'UNSUPPORTED_KDF',
   NETWORK_ERROR: 'NETWORK_ERROR',
   PERMISSION_DENIED: 'PERMISSION_DENIED',
   UNKNOWN: 'UNKNOWN',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
+
+/** Bitwarden 返回的可用 2FA 方式（provider 编号 + 服务端给出的掩码提示） */
+export interface TwoFactorProviderInfo {
+  readonly provider: number;
+  /** 服务端提示，如邮箱验证码会带掩码邮箱；只作展示，S-2：不写入日志 */
+  readonly hint?: string;
+}
 
 export class VaultixError extends Error {
   readonly code: ErrorCode;
@@ -25,6 +34,20 @@ export class VaultixError extends Error {
     super(message ?? code);
     this.name = 'VaultixError';
     this.code = code;
+  }
+}
+
+/**
+ * 需要二次验证。继承 VaultixError 以便错误码收敛逻辑不变，
+ * 同时把可用方式带回 UI，让用户选择 TOTP / 邮件而不是只能试一种。
+ */
+export class TwoFactorRequiredError extends VaultixError {
+  readonly providers: readonly TwoFactorProviderInfo[];
+
+  constructor(providers: readonly TwoFactorProviderInfo[] = []) {
+    super(ERROR_CODES.TWO_FACTOR_REQUIRED);
+    this.name = 'TwoFactorRequiredError';
+    this.providers = providers;
   }
 }
 
