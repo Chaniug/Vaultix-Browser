@@ -328,6 +328,37 @@ test('复制密码只报条目，不经过填充', async () => {
   assert.equal(calls.fill.length, 0);
 });
 
+test('屏蔽域名：给出明确提示且不自动填充', async () => {
+  suggestions = {
+    items: [KP],
+    ambiguous: false,
+    autoFillOnLoad: true,
+    anyReady: true,
+    blocked: true,
+  };
+  mount();
+  await tick();
+  focusIn(document.getElementById('username'));
+  await tick();
+  assert.match(panel().textContent, /屏蔽列表/);
+  assert.equal(calls.fill.length, 0);
+});
+
+test('条目自带的逐项覆盖优先于全局自动填充开关', async () => {
+  suggestions = {
+    items: [{ ...KP, autoFillOnLoad: false }],
+    ambiguous: false,
+    autoFillOnLoad: true,
+    anyReady: true,
+  };
+  mount();
+  await tick();
+  focusIn(document.getElementById('username'));
+  focusIn(document.getElementById('password'));
+  await tick();
+  assert.equal(calls.fill.length, 0);
+});
+
 test('复制用户名只报条目，不经过填充', async () => {
   mount();
   await tick();

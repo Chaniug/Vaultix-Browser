@@ -60,6 +60,18 @@ test('接管浏览器填充的引导常驻，并提供一键打开设置', () =>
   assert.equal(doc.getElementById('dismiss-default-filler'), null);
 });
 
+test('屏蔽 / 排除域名与默认 URI 匹配策略都有持久入口', () => {
+  const doc = new JSDOM(html).window.document;
+  assert.ok(doc.getElementById('blocked-domains')?.closest('#sites'));
+  assert.ok(doc.getElementById('excluded-save-domains')?.closest('#security'));
+  const match = doc.getElementById('default-uri-match');
+  assert.ok(match?.closest('#filling'));
+  assert.deepEqual(
+    [...match.querySelectorAll('option')].map((option) => option.value),
+    ['domain', 'host', 'exact', 'startsWith', 'regex', 'never'],
+  );
+});
+
 test('Bitwarden 卡片有手动同步入口，外观卡片提供三种主题', () => {
   const doc = new JSDOM(html).window.document;
   assert.ok(doc.getElementById('sync-now')?.closest('#bitwarden'));

@@ -1,14 +1,45 @@
 /** Options UI：只保存非敏感配置；主密码与派生密钥永不写入 storage.local（S-1）。 */
+import { normalizeDomainRule } from '../core/domain-rules.js';
 import { DEFAULT_FILLER_STEPS, defaultManagerState } from '../core/default-filler.js';
+import type { UriMatchType } from '../core/types.js';
 import { MSG, type StatusResponse } from '../shared/messages.js';
 import { STRINGS } from './strings.js';
 import { applyTheme, isTheme, loadTheme, saveTheme, watchSystemTheme } from './theme.js';
 
 function valueOf(id: string): string {
   const element = document.getElementById(id);
-  return element instanceof HTMLInputElement || element instanceof HTMLSelectElement
+  return element instanceof HTMLInputElement ||
+    element instanceof HTMLSelectElement ||
+    element instanceof HTMLTextAreaElement
     ? element.value
     : '';
+}
+
+function domainText(value: unknown): string {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string').join('\n')
+    : '';
+}
+
+/** 每行一个域名，保存时归一化并去重；非法行直接丢弃 */
+function parseDomains(id: string): readonly string[] {
+  const seen = new Set<string>();
+  for (const line of valueOf(id).split(/\r?\n/)) {
+    const normalized = normalizeDomainRule(line);
+    if (normalized !== null) seen.add(normalized);
+  }
+  return [...seen];
+}
+
+function isUriMatch(value: unknown): value is UriMatchType {
+  return (
+    value === 'domain' ||
+    value === 'host' ||
+    value === 'exact' ||
+    value === 'startsWith' ||
+    value === 'regex' ||
+    value === 'never'
+  );
 }
 
 function byId(id: string): HTMLElement {
@@ -47,6 +78,9 @@ async function load(): Promise<void> {
     'lockPolicy',
     'defaultSaveSource',
     'autoFillOnLoad',
+    'blockedDomains',
+    'excludedSaveDomains',
+    'defaultUriMatch',
   ]);
   if (typeof stored.serverUrl === 'string') setValue('server-url', stored.serverUrl);
   if (stored.mode === 'bitwarden.cloud' || stored.mode === 'vaultwarden') {
@@ -73,6 +107,9 @@ async function load(): Promise<void> {
   }
   // 未设置过时默认开启（后台用的是同一套默认值）
   setChecked('auto-fill-on-load', stored.autoFillOnLoad !== false);
+  setValue('blocked-domains', domainText(stored.blockedDomains));
+  setValue('excluded-save-domains', domainText(stored.excludedSaveDomains));
+  if (isUriMatch(stored.defaultUriMatch)) setValue('default-uri-match', stored.defaultUriMatch);
   await refreshAllowAll();
   await renderAssociationStatus();
   await renderSites();
@@ -130,7 +167,13 @@ async function save(): Promise<void> {
         lockOnSleep: checkedOf('lock-on-sleep'),
       },
       autoFillOnLoad: checkedOf('auto-fill-on-load'),
+      blockedDomains: parseDomains('blocked-domains'),
+      excludedSaveDomains: parseDomains('excluded-save-domains'),
+      defaultUriMatch: isUriMatch(valueOf('default-uri-match'))
+        ? valueOf('default-uri-match')
+        : 'domain',
     });
+    await chrome.runtime.sendMessage({ type: MSG.RELOAD_SETTINGS });
     toast(STRINGS.saved);
   } catch {
     toast('保存失败', true);

@@ -12,7 +12,8 @@
 - **设置体验升级**：STATUS 不再等待 Native Messaging 握手（异步预热 + `STATUS_CHANGED` 刷新）；
   KeePassXC 断连后按状态重新握手；设置页提供「允许所有站点」与锁定档位（含 1/2 小时、从不、
   休眠跳变检测）；视觉切到浅色分层 + 分组导航（`ui/modern.css`），支持亮/暗/跟随系统主题；
-  对齐 Bitwarden 补上按需申请 `privacy` 的默认密码管理器真开关、复制用户名、Bitwarden 手动同步。
+  对齐 Bitwarden 补上按需申请 `privacy` 的默认密码管理器真开关、复制用户名、Bitwarden 手动同步，
+  以及屏蔽域名 / 保存排除 / 逐项自动填充覆盖 / 默认 URI 匹配策略（P0 少打扰控制）。
 - 门禁：G1~G7 均可单独运行且全绿（`npm run gate:g1` … `npm run gate:g7`）。
 - 已确认的硬约束：
   - **许可证**：上游 KeePassXC-Browser 与 bitwarden/clients 均为 GPL-3.0 → 本项目同协议。

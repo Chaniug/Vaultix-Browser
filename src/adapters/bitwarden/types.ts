@@ -47,6 +47,8 @@ export interface CipherLogin {
   readonly password?: string | null;
   readonly totp?: string | null;
   readonly uris?: readonly { readonly uri?: string | null; readonly match?: number | null }[];
+  /** 服务端逐项覆盖页面加载自动填充；null / undefined 表示跟随全局设置 */
+  readonly autofillOnPageLoad?: boolean | null;
 }
 
 export interface Cipher {

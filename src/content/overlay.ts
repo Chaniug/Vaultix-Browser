@@ -86,6 +86,7 @@ interface State {
   loaded: boolean;
   loadedAt: number;
   anyReady: boolean;
+  blocked: boolean;
   autoFillOnLoad: boolean;
   open: boolean;
   activeIndex: number;
@@ -169,6 +170,7 @@ export function mountOverlay(
     loaded: false,
     loadedAt: 0,
     anyReady: false,
+    blocked: false,
     autoFillOnLoad: false,
     open: false,
     activeIndex: -1,
@@ -501,6 +503,10 @@ export function mountOverlay(
       showEmptyPanel('正在取用凭证…', false);
       return;
     }
+    if (state.blocked) {
+      showEmptyPanel('该域名已在屏蔽列表，Vaultix 不会自动填充', true);
+      return;
+    }
     if (!state.anyReady) {
       showEmptyPanel('凭证库尚未连接：请点击工具栏图标完成配对或登录', true);
       return;
@@ -545,6 +551,7 @@ export function mountOverlay(
       if (response === null) return;
       state.items = response.items;
       state.anyReady = response.anyReady;
+      state.blocked = response.blocked === true;
       state.autoFillOnLoad = response.autoFillOnLoad;
       state.loaded = true;
       state.loadedAt = Date.now();
@@ -573,15 +580,17 @@ export function mountOverlay(
     } catch {
       secureContext = false;
     }
+    const only = state.items.length === 1 ? state.items[0] : undefined;
+    // 条目自带的逐项覆盖优先；站点被屏蔽时绝不允许自动填
+    const enabled = state.blocked ? false : (only?.autoFillOnLoad ?? state.autoFillOnLoad);
     const allowed = shouldAutoFill({
-      enabled: state.autoFillOnLoad,
+      enabled,
       matchCount: state.items.length,
       usernameEmpty: username.value.length === 0,
       passwordEmpty: password.value.length === 0,
       secureContext,
       topFrame: view === view.top,
     });
-    const only = state.items.length === 1 ? state.items[0] : undefined;
     if (!allowed || only === undefined) return;
     void fill(only, ['username', 'password'], false);
   }

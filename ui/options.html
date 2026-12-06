@@ -141,6 +141,17 @@
               >
             </span>
           </label>
+          <label class="field">
+            <span>默认 URL 匹配规则 <em>条目自带规则时以条目为准</em></span>
+            <select id="default-uri-match">
+              <option value="domain">基础域名（推荐）</option>
+              <option value="host">精确主机</option>
+              <option value="exact">完整 URL</option>
+              <option value="startsWith">开头匹配</option>
+              <option value="regex">正则</option>
+              <option value="never">从不匹配</option>
+            </select>
+          </label>
           <p class="hint">
             页面内填充默认按站点开启：在目标网站点开扩展面板，点「本站启用页面内填充」并授权；
             也可以在下方一次性允许所有站点。
@@ -190,6 +201,10 @@
           </div>
         </div>
         <div class="card-body">
+          <label class="field">
+            <span>屏蔽自动填充的域名 <em>每行一个，支持子域名</em></span>
+            <textarea id="blocked-domains" rows="3" placeholder="example.com"></textarea>
+          </label>
           <div class="inline-row">
             <button id="allow-all-sites" class="ghost-btn" type="button">允许所有站点</button>
             <span id="allow-all-status" class="hint"></span>
@@ -273,6 +288,10 @@
           </label>
         </div>
         <div class="card-body" style="padding-top: 0">
+          <label class="field">
+            <span>不提示保存的域名 <em>每行一个，例如内部后台</em></span>
+            <textarea id="excluded-save-domains" rows="3" placeholder="intranet.example.com"></textarea>
+          </label>
           <div class="callout">
             <svg
               viewBox="0 0 24 24"

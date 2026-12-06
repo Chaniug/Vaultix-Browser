@@ -228,7 +228,9 @@ export class BitwardenAdapter implements BackendAdapter {
       return items.filter((item) => {
         const uris = item.uris ?? [];
         if (uris.length === 0) return false;
-        return uris.some((entry) => uriMatches(entry.uri, entry.match, query.url));
+        return uris.some((entry) =>
+          uriMatches(entry.uri, entry.match ?? query.defaultMatch, query.url),
+        );
       });
     } catch (error) {
       logWarn('bitwarden.search.failed', {
@@ -649,6 +651,9 @@ export class BitwardenAdapter implements BackendAdapter {
       ...(uris.length > 0 ? { uris } : {}),
       ...(customFields.length > 0 ? { customFields } : {}),
       ...(notes.length > 0 ? { notes } : {}),
+      ...(typeof cipher.login?.autofillOnPageLoad === 'boolean'
+        ? { meta: { autofillOnPageLoad: cipher.login.autofillOnPageLoad } }
+        : {}),
     };
   }
 }

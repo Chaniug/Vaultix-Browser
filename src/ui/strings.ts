@@ -23,6 +23,7 @@ export const STRINGS = {
   copied: '已复制，30 秒后自动清空',
   copyFailed: '复制失败',
   ambiguous: '两个密码库都命中了，默认使用优先级更高的来源',
+  blockedSite: '该域名已在屏蔽列表，Vaultix 不会自动填充',
   savePrompt: '发现新密码，是否保存？',
   saveTo: '保存到',
   updateIn: '更新',

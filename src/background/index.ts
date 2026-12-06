@@ -6,6 +6,7 @@
  * 真实的用户名 / 密码 / 即时验证码只在这一处取出，UI 层不持有明文。
  */
 import { searchAcrossBackends } from '../core/merger.js';
+import { isDomainListed } from '../core/domain-rules.js';
 import {
   PASSKEY_SELECTION_TTL_MS,
   candidateViews,
@@ -33,6 +34,7 @@ import type {
   CredentialDraft,
   CredentialItem,
   SaveResult,
+  UriMatchType,
 } from '../core/types.js';
 import {
   createBitwardenAdapter,
@@ -70,6 +72,9 @@ interface StoredSettings {
   readonly defaultFillSource?: BackendSource;
   readonly defaultSaveSource?: BackendSource;
   readonly autoFillOnLoad?: boolean;
+  readonly blockedDomains?: readonly string[];
+  readonly excludedSaveDomains?: readonly string[];
+  readonly defaultUriMatch?: UriMatchType;
 }
 
 interface PendingSave {
@@ -87,6 +92,9 @@ const SETTINGS_KEYS = [
   'defaultFillSource',
   'defaultSaveSource',
   'autoFillOnLoad',
+  'blockedDomains',
+  'excludedSaveDomains',
+  'defaultUriMatch',
 ];
 const OFFSCREEN_URL = 'ui/offscreen.html';
 /**
@@ -147,6 +155,21 @@ async function loadSettings(): Promise<void> {
     ...(typeof stored.autoFillOnLoad === 'boolean'
       ? { autoFillOnLoad: stored.autoFillOnLoad }
       : {}),
+    ...(Array.isArray(stored.blockedDomains)
+      ? {
+          blockedDomains: stored.blockedDomains.filter(
+            (item): item is string => typeof item === 'string',
+          ),
+        }
+      : {}),
+    ...(Array.isArray(stored.excludedSaveDomains)
+      ? {
+          excludedSaveDomains: stored.excludedSaveDomains.filter(
+            (item): item is string => typeof item === 'string',
+          ),
+        }
+      : {}),
+    ...(isUriMatchType(stored.defaultUriMatch) ? { defaultUriMatch: stored.defaultUriMatch } : {}),
   };
   lockManager = new LockManager(
     settings.lockPolicy ?? DEFAULT_LOCK_POLICY,
@@ -156,6 +179,33 @@ async function loadSettings(): Promise<void> {
   // service worker 被回收后恢复计时；否则每次回收都从零开始，超时策略等于不存在
   const sessionState = await chrome.storage.session.get([LOCK_SESSION_KEY]);
   if (isLockSnapshot(sessionState.lockSession)) lockManager.restore(sessionState.lockSession);
+}
+
+/** 只刷新域名 / URI 设置，不重建 LockManager（否则保存设置会把已解锁会话误锁） */
+async function reloadDomainSettings(): Promise<void> {
+  const stored = await chrome.storage.local.get([
+    'blockedDomains',
+    'excludedSaveDomains',
+    'defaultUriMatch',
+  ]);
+  settings = {
+    ...settings,
+    ...(Array.isArray(stored.blockedDomains)
+      ? {
+          blockedDomains: stored.blockedDomains.filter(
+            (item): item is string => typeof item === 'string',
+          ),
+        }
+      : {}),
+    ...(Array.isArray(stored.excludedSaveDomains)
+      ? {
+          excludedSaveDomains: stored.excludedSaveDomains.filter(
+            (item): item is string => typeof item === 'string',
+          ),
+        }
+      : {}),
+    ...(isUriMatchType(stored.defaultUriMatch) ? { defaultUriMatch: stored.defaultUriMatch } : {}),
+  };
 }
 
 async function persistLock(force = false): Promise<void> {
@@ -197,6 +247,17 @@ function isLockPolicy(value: unknown): value is LockPolicy {
   }
   return ['backgroundLockNever', 'idleLockNever', 'lockOnWindowBlur', 'lockOnSleep'].every(
     (key) => candidate[key] === undefined || typeof candidate[key] === 'boolean',
+  );
+}
+
+function isUriMatchType(value: unknown): value is UriMatchType {
+  return (
+    value === 'domain' ||
+    value === 'host' ||
+    value === 'exact' ||
+    value === 'startsWith' ||
+    value === 'regex' ||
+    value === 'never'
   );
 }
 
@@ -296,8 +357,15 @@ function writableSources(adapters: readonly BackendAdapter[]): readonly BackendS
 }
 
 async function searchItems(url: string): Promise<readonly CredentialItem[]> {
+  if (isDomainListed(url, settings.blockedDomains ?? [])) return [];
   const adapters = await ensureAdapters();
-  return (await searchAcrossBackends(adapters, { url }, fillPriority())).items;
+  return (
+    await searchAcrossBackends(
+      adapters,
+      { url, defaultMatch: settings.defaultUriMatch ?? 'domain' },
+      fillPriority(),
+    )
+  ).items;
 }
 
 /** 发起方所在 frame 的地址优先；iframe 里没有匹配时再按标签页顶层地址试一次 */
@@ -475,6 +543,9 @@ async function handleUnlock(message: {
 /** 给 popup 的候选：只有显示所需字段，不含密码 */
 async function handleSearch(url: unknown): Promise<SearchView> {
   if (typeof url !== 'string') return { items: [], ambiguous: false };
+  if (isDomainListed(url, settings.blockedDomains ?? [])) {
+    return { items: [], ambiguous: false, blocked: true };
+  }
   const started = Date.now();
   const items = await searchItems(url);
   logDebug('background.search', {
@@ -489,6 +560,7 @@ async function handlePageSuggestions(
   sender: ChromeMessageSender,
 ): Promise<PageSuggestionsResponse> {
   const urls = candidateUrls(raw.url, sender);
+  const blocked = urls.some((url) => isDomainListed(url, settings.blockedDomains ?? []));
   let items: readonly CredentialItem[] = [];
   for (const url of urls) {
     items = await searchItems(url);
@@ -497,6 +569,7 @@ async function handlePageSuggestions(
   const adapters = await ensureAdapters();
   return {
     ...toSearchView(items),
+    ...(blocked ? { blocked: true } : {}),
     autoFillOnLoad: settings.autoFillOnLoad !== false,
     anyReady: adapters.length > 0,
   };
@@ -685,6 +758,9 @@ async function currentPendingSave(): Promise<PendingSave | null> {
 async function evaluateSaveCandidate(value: unknown): Promise<SaveCheckResponse> {
   const draft = coerceDraft(value);
   if (draft === null) return { action: 'none', sources: [] };
+  if (isDomainListed(draft.url, settings.excludedSaveDomains ?? [])) {
+    return { action: 'none', sources: [] };
+  }
   const adapters = await ensureAdapters();
   const items = await searchItems(draft.url);
   const decision = decideSaveAction(items, draft, writableSources(adapters));
@@ -993,6 +1069,10 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
         void persistLock();
       }
       switch (raw.type) {
+        case MSG.RELOAD_SETTINGS:
+          await reloadDomainSettings();
+          sendResponse({ ok: true });
+          break;
         case MSG.STATUS:
           // 只做内存态会话读取；Native Messaging 握手异步预热，完成后由 STATUS_CHANGED 通知 UI
           await restoreBitwardenSession();

@@ -381,6 +381,10 @@ async function refresh(): Promise<void> {
 
   resultsEl.replaceChildren();
   if (result === null) return;
+  if (result.blocked === true) {
+    resultsEl.append(stateBox(STRINGS.blockedSite));
+    return;
+  }
   if (result.ambiguous) {
     const note = document.createElement('div');
     note.className = 'notice';

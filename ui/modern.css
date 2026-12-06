@@ -200,7 +200,8 @@ body.popup {
 }
 
 .field input,
-.field select {
+.field select,
+.field textarea {
   border-color: var(--border);
   border-radius: 9px;
   background: var(--surface);

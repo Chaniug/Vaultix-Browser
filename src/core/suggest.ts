@@ -14,21 +14,27 @@ export interface Suggestion {
   readonly username: string;
   /** 条目带验证码种子或即时码 */
   readonly hasTotp: boolean;
+  /** 服务端条目自带的逐项自动填充覆盖；undefined 表示跟随全局设置 */
+  readonly autoFillOnLoad?: boolean;
 }
 
 export interface SearchView {
   readonly items: readonly Suggestion[];
   /** 多个来源同时命中（D-02：只提示，不阻塞） */
   readonly ambiguous: boolean;
+  /** 当前域名被用户屏蔽，UI 应给出"已屏蔽"提示而不是"无匹配" */
+  readonly blocked?: boolean;
 }
 
 export function toSuggestion(item: CredentialItem): Suggestion {
+  const override = item.meta?.autofillOnPageLoad;
   return {
     id: item.id,
     source: item.source,
     name: item.name,
     username: item.username,
     hasTotp: item.totp !== undefined && item.totp.length > 0,
+    ...(typeof override === 'boolean' ? { autoFillOnLoad: override } : {}),
   };
 }
 
