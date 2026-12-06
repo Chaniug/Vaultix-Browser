@@ -99,8 +99,16 @@ body.popup {
   background: linear-gradient(135deg, #ffffff 0%, #f7f8ff 100%);
 }
 
+/* 与 App 图标同一「折纸 V」母版：容器做深海军蓝底，内层只放白/薄荷绿 V */
 .brand-mark {
-  color: var(--accent);
+  background: #1b2b63;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgb(27 43 99 / 24%);
+}
+
+.brand-mark svg {
+  width: 24px;
+  height: 24px;
 }
 
 .brand-text strong {
