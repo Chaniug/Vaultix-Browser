@@ -148,7 +148,11 @@ async function loadSettings(): Promise<void> {
       ? { autoFillOnLoad: stored.autoFillOnLoad }
       : {}),
   };
-  lockManager = new LockManager(settings.lockPolicy ?? DEFAULT_LOCK_POLICY);
+  lockManager = new LockManager(
+    settings.lockPolicy ?? DEFAULT_LOCK_POLICY,
+    () => Date.now(),
+    () => performance.now(),
+  );
   // service worker 被回收后恢复计时；否则每次回收都从零开始，超时策略等于不存在
   const sessionState = await chrome.storage.session.get([LOCK_SESSION_KEY]);
   if (isLockSnapshot(sessionState.lockSession)) lockManager.restore(sessionState.lockSession);
@@ -188,7 +192,12 @@ function isAssociation(value: unknown): value is KeePassAssociation {
 function isLockPolicy(value: unknown): value is LockPolicy {
   if (typeof value !== 'object' || value === null) return false;
   const candidate = value as Record<string, unknown>;
-  return typeof candidate.backgroundLockMs === 'number' && typeof candidate.idleLockMs === 'number';
+  if (typeof candidate.backgroundLockMs !== 'number' || typeof candidate.idleLockMs !== 'number') {
+    return false;
+  }
+  return ['backgroundLockNever', 'idleLockNever', 'lockOnWindowBlur', 'lockOnSleep'].every(
+    (key) => candidate[key] === undefined || typeof candidate[key] === 'boolean',
+  );
 }
 
 function asSource(value: unknown): BackendSource | null {
@@ -199,31 +208,66 @@ function isFillField(value: unknown): value is FillField {
   return value === 'username' || value === 'password' || value === 'totp';
 }
 
-async function ensureAdapters(): Promise<readonly BackendAdapter[]> {
-  const adapters: BackendAdapter[] = [];
-  if (!keepass) {
+/**
+ * KeePassXC 握手走 Native Messaging，最坏会等 90 秒；绝不能挡在 popup 的 STATUS 前面。
+ * 这里只发起一次带冷却的异步预热，完成或失败后广播 STATUS_CHANGED 让 UI 自行刷新。
+ */
+let keepassWarming: Promise<void> | null = null;
+let lastKeepassWarmAt = 0;
+const KEEPASS_WARM_COOLDOWN_MS = 5_000;
+
+function notifyStatusChanged(): void {
+  void chrome.runtime.sendMessage({ type: MSG.STATUS_CHANGED }).catch(() => {
+    // 没有 UI 在听（popup 未打开）时静默
+  });
+}
+
+function warmKeepass(force = false): void {
+  if (keepass === null) {
     keepass = createKeePassRpcAdapter({
       association: settings.association ?? null,
       timeoutMs: KEEPASS_TIMEOUT_MS,
     });
-    await keepass.initialize();
   }
-  if (keepass.isReady()) adapters.push(keepass);
+  if (keepass.isReady()) return;
+  const now = Date.now();
+  if (!force && now - lastKeepassWarmAt < KEEPASS_WARM_COOLDOWN_MS) return;
+  lastKeepassWarmAt = now;
+  keepassWarming ??= keepass
+    .initialize()
+    .catch((error: unknown) => {
+      logWarn('background.keepass.warm.failed', { code: toErrorCode(error) });
+    })
+    .finally(() => {
+      keepassWarming = null;
+      notifyStatusChanged();
+    });
+}
 
+async function ensureAdapters(): Promise<readonly BackendAdapter[]> {
+  const adapters: BackendAdapter[] = [];
+  warmKeepass();
+  if (keepass !== null && keepass.isReady()) adapters.push(keepass);
+
+  await restoreBitwardenSession();
+  if (bitwarden !== null && bitwarden.isReady()) adapters.push(bitwarden);
+  return adapters;
+}
+
+/** 只读取内存态会话快照，无网络 / 无 Native Messaging，可安全放在 STATUS 路径上 */
+async function restoreBitwardenSession(): Promise<void> {
+  if (bitwarden !== null) return;
   const snapshot = await chrome.storage.session.get(['bitwardenSession']);
   const stored = snapshot.bitwardenSession;
-  if (!bitwarden && isSessionSnapshot(stored)) {
-    bitwarden = createBitwardenAdapter({
-      serverUrl: settings.serverUrl ?? 'https://vault.bitwarden.com',
-      mode: settings.mode ?? 'bitwarden.cloud',
-      ...(settings.email !== undefined ? { email: settings.email } : {}),
-      accessToken: stored.accessToken,
-      symmetricKey: stored.symmetricKey,
-      ...(stored.refreshToken !== undefined ? { refreshToken: stored.refreshToken } : {}),
-    });
-  }
-  if (bitwarden?.isReady()) adapters.push(bitwarden);
-  return adapters;
+  if (!isSessionSnapshot(stored)) return;
+  bitwarden = createBitwardenAdapter({
+    serverUrl: settings.serverUrl ?? 'https://vault.bitwarden.com',
+    mode: settings.mode ?? 'bitwarden.cloud',
+    ...(settings.email !== undefined ? { email: settings.email } : {}),
+    accessToken: stored.accessToken,
+    symmetricKey: stored.symmetricKey,
+    ...(stored.refreshToken !== undefined ? { refreshToken: stored.refreshToken } : {}),
+  });
 }
 
 function isSessionSnapshot(value: unknown): value is {
@@ -944,8 +988,9 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       }
       switch (raw.type) {
         case MSG.STATUS:
-          await ensureAdapters();
-          await injectContentScript();
+          // 只做内存态会话读取；Native Messaging 握手异步预热，完成后由 STATUS_CHANGED 通知 UI
+          await restoreBitwardenSession();
+          warmKeepass();
           sendResponse(statusResponse());
           break;
         case MSG.UNLOCK:

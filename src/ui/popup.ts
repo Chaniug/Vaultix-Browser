@@ -493,4 +493,9 @@ otpInput.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') void unlock();
 });
 
+// 后台的 KeePassXC 握手是异步的：完成后再刷一次，避免首屏一直显示"未连接"
+chrome.runtime.onMessage.addListener((message) => {
+  if (message.type === MSG.STATUS_CHANGED) void refresh();
+});
+
 void refresh();

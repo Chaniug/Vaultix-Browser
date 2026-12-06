@@ -92,8 +92,8 @@
             </span>
           </label>
           <p class="hint">
-            页面内填充按站点开启：在目标网站点开扩展面板，点「本站启用页面内填充」并授权。Vaultix
-            不申请全站访问权限。
+            页面内填充默认按站点开启：在目标网站点开扩展面板，点「本站启用页面内填充」并授权；
+            也可以在下方一次性允许所有站点。
           </p>
         </div>
       </section>
@@ -127,9 +127,13 @@
           </div>
         </div>
         <div class="card-body">
+          <div class="inline-row">
+            <button id="allow-all-sites" class="ghost-btn" type="button">允许所有站点</button>
+            <span id="allow-all-status" class="hint"></span>
+          </div>
           <div id="site-list" class="site-list"></div>
           <p class="hint">
-            撤销后刷新该站点页面即停用。密码库服务端的地址不在此列出，它属于登录所需。
+            「允许所有站点」由你点击后才会申请权限，可随时撤销；精确模式仍可逐条管理。密码库服务端的地址不在此列出，它属于登录所需。
           </p>
         </div>
       </section>
@@ -144,12 +148,34 @@
         </div>
         <div class="card-body grid-2">
           <label class="field">
-            <span>后台锁定 <em>分钟</em></span>
-            <input id="background-lock" type="number" min="1" value="5" />
+            <span>后台锁定</span>
+            <select id="background-lock">
+              <option value="300000">5 分钟</option>
+              <option value="900000">15 分钟</option>
+              <option value="1800000">30 分钟</option>
+              <option value="3600000">1 小时</option>
+              <option value="7200000">2 小时</option>
+              <option value="never">从不</option>
+            </select>
           </label>
           <label class="field">
-            <span>空闲锁定 <em>分钟</em></span>
-            <input id="idle-lock" type="number" min="1" value="15" />
+            <span>空闲锁定</span>
+            <select id="idle-lock">
+              <option value="300000">5 分钟</option>
+              <option value="900000">15 分钟</option>
+              <option value="1800000">30 分钟</option>
+              <option value="3600000">1 小时</option>
+              <option value="7200000">2 小时</option>
+              <option value="never">从不</option>
+            </select>
+          </label>
+          <label class="switch-row">
+            <input id="lock-on-blur" type="checkbox" checked />
+            <span>窗口失焦后开始后台计时</span>
+          </label>
+          <label class="switch-row">
+            <input id="lock-on-sleep" type="checkbox" checked />
+            <span>休眠 / 系统锁屏后锁定 <small>按单调时钟跳变判定</small></span>
           </label>
           <label class="field" style="grid-column: 1 / -1">
             <span>默认保存目标</span>
@@ -173,7 +199,7 @@
               <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
             </svg>
             <span
-              >主密码、派生密钥与明文凭证永不落盘。会话态只存于浏览器内存，关闭浏览器即失效；新凭证在用户确认后写回你已有的密码库。</span
+              >「从不」只关闭计时自动锁定：浏览器重启、扩展重载或 service worker 回收后仍需重新解锁。主密码、派生密钥与明文凭证永不落盘。</span
             >
           </div>
         </div>

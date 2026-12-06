@@ -51,17 +51,23 @@ async function load(): Promise<void> {
   if (typeof stored.lockPolicy === 'object' && stored.lockPolicy !== null) {
     const policy = stored.lockPolicy as Record<string, unknown>;
     if (typeof policy.backgroundLockMs === 'number') {
-      setValue('background-lock', String(policy.backgroundLockMs / 60_000));
+      setValue(
+        'background-lock',
+        policy.backgroundLockNever === true ? 'never' : String(policy.backgroundLockMs),
+      );
     }
     if (typeof policy.idleLockMs === 'number') {
-      setValue('idle-lock', String(policy.idleLockMs / 60_000));
+      setValue('idle-lock', policy.idleLockNever === true ? 'never' : String(policy.idleLockMs));
     }
+    setChecked('lock-on-blur', policy.lockOnWindowBlur !== false);
+    setChecked('lock-on-sleep', policy.lockOnSleep !== false);
   }
   if (stored.defaultSaveSource === 'bitwarden' || stored.defaultSaveSource === 'keepassxc') {
     setValue('default-save-source', stored.defaultSaveSource);
   }
   // 未设置过时默认开启（后台用的是同一套默认值）
   setChecked('auto-fill-on-load', stored.autoFillOnLoad !== false);
+  await refreshAllowAll();
   await renderSites();
   await renderDefaultFiller();
 }
@@ -80,10 +86,21 @@ function toast(text: string, error = false): void {
   }, 2600);
 }
 
+/** 下拉框值：never = 关闭计时自动锁；其余是毫秒数 */
+function lockSetting(
+  id: string,
+  fallbackMs: number,
+): { readonly ms: number; readonly never: boolean } {
+  const raw = valueOf(id);
+  if (raw === 'never') return { ms: fallbackMs, never: true };
+  const parsed = Number(raw);
+  return { ms: Number.isFinite(parsed) && parsed > 0 ? parsed : fallbackMs, never: false };
+}
+
 async function save(): Promise<void> {
   const mode = valueOf('mode') === 'vaultwarden' ? 'vaultwarden' : 'bitwarden.cloud';
-  const backgroundMinutes = Number(valueOf('background-lock')) || 5;
-  const idleMinutes = Number(valueOf('idle-lock')) || 15;
+  const background = lockSetting('background-lock', 5 * 60_000);
+  const idle = lockSetting('idle-lock', 15 * 60_000);
   try {
     await chrome.storage.local.set({
       serverUrl: valueOf('server-url'),
@@ -91,8 +108,12 @@ async function save(): Promise<void> {
       email: valueOf('email'),
       defaultSaveSource: valueOf('default-save-source') === 'keepassxc' ? 'keepassxc' : 'bitwarden',
       lockPolicy: {
-        backgroundLockMs: backgroundMinutes * 60_000,
-        idleLockMs: idleMinutes * 60_000,
+        backgroundLockMs: background.ms,
+        idleLockMs: idle.ms,
+        backgroundLockNever: background.never,
+        idleLockNever: idle.never,
+        lockOnWindowBlur: checkedOf('lock-on-blur'),
+        lockOnSleep: checkedOf('lock-on-sleep'),
       },
       autoFillOnLoad: checkedOf('auto-fill-on-load'),
     });
@@ -100,6 +121,23 @@ async function save(): Promise<void> {
   } catch {
     toast('保存失败', true);
   }
+}
+
+const ALL_SITES_PATTERN = 'https://*/*';
+
+async function isAllSitesAllowed(): Promise<boolean> {
+  return chrome.permissions.contains({ origins: [ALL_SITES_PATTERN] });
+}
+
+/** 全站授权是用户显式开启的模式，按钮文字与 aria-pressed 同步 */
+async function refreshAllowAll(): Promise<void> {
+  const button = byId('allow-all-sites') as HTMLButtonElement;
+  const status = byId('allow-all-status');
+  const allowed = await isAllSitesAllowed();
+  button.textContent = allowed ? '撤销所有站点授权' : '允许所有站点';
+  button.classList.toggle('active', allowed);
+  button.setAttribute('aria-pressed', String(allowed));
+  status.textContent = allowed ? '已对所有 https 站点生效' : '默认仅对你授权的站点生效';
 }
 
 function serverOrigin(): string {
@@ -126,7 +164,14 @@ async function renderSites(): Promise<void> {
     .filter((origin) => origin !== vault);
 
   list.replaceChildren();
-  if (origins.length === 0) {
+  const allAllowed = await isAllSitesAllowed();
+  if (allAllowed) {
+    const banner = document.createElement('p');
+    banner.className = 'hint';
+    banner.textContent = '当前为「所有站点」模式，下面的精确授权可单独撤销。';
+    list.append(banner);
+  }
+  if (origins.length === 0 && !allAllowed) {
     const empty = document.createElement('p');
     empty.className = 'hint';
     empty.textContent = '还没有启用任何站点';
@@ -227,6 +272,24 @@ byId('dismiss-default-filler').addEventListener('click', () => {
   })();
 });
 
+byId('allow-all-sites').addEventListener('click', () => {
+  void (async () => {
+    // 必须在用户手势内直接申请；先 await 会让 Chrome 丢失手势
+    const button = byId('allow-all-sites') as HTMLButtonElement;
+    const allowed = button.getAttribute('aria-pressed') === 'true';
+    const next = allowed
+      ? await chrome.permissions.remove({ origins: [ALL_SITES_PATTERN] })
+      : await chrome.permissions.request({ origins: [ALL_SITES_PATTERN] }).catch(() => false);
+    byId('allow-all-status').textContent = next
+      ? allowed
+        ? '已撤销所有站点授权'
+        : '已允许所有 https 站点'
+      : '未获得授权，可重试';
+    await refreshAllowAll();
+    await renderSites();
+  })();
+});
+
 byId('save').addEventListener('click', () => {
   void save();
 });
@@ -235,9 +298,11 @@ byId('associate').addEventListener('click', () => {
 });
 
 chrome.permissions.onAdded.addListener(() => {
+  void refreshAllowAll();
   void renderSites();
 });
 chrome.permissions.onRemoved.addListener(() => {
+  void refreshAllowAll();
   void renderSites();
 });
 
