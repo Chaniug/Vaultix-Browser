@@ -328,6 +328,21 @@ test('复制密码只报条目，不经过填充', async () => {
   assert.equal(calls.fill.length, 0);
 });
 
+test('复制用户名只报条目，不经过填充', async () => {
+  mount();
+  await tick();
+  const username = document.getElementById('username');
+  focusIn(username);
+  const copyUser = [...rows()[0].querySelectorAll('.vx-btn.compact')].find(
+    (button) => button.textContent === '复制用户名',
+  );
+  assert.ok(copyUser);
+  copyUser.click();
+  await tick();
+  assert.deepEqual(calls.copy, [{ item: KP, kind: 'username' }]);
+  assert.equal(calls.fill.length, 0);
+});
+
 test('凭证库未连接：图标变灰，聚焦给出连接引导而不是"无匹配"', async () => {
   suggestions = { items: [], ambiguous: false, autoFillOnLoad: false, anyReady: false };
   mount();

@@ -23,6 +23,37 @@
   --radius-sm: 10px;
 }
 
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0e1320;
+  --surface: #161d2d;
+  --surface-2: #1d2639;
+  --surface-3: #243049;
+  --border: #2b374f;
+  --border-soft: #222d43;
+  --text: #e9edf7;
+  --muted: #97a3bb;
+  --faint: #6f7c95;
+  --accent: #5ee3be;
+  --accent-strong: #2fc79d;
+  --accent-ink: #07251d;
+  --shadow: 0 10px 32px rgb(0 0 0 / 35%);
+  --shadow-hover: 0 14px 36px rgb(0 0 0 / 45%);
+}
+
+html[data-theme='dark'] .popup-header {
+  background: linear-gradient(135deg, #161d2d 0%, #101827 100%);
+}
+
+html[data-theme='dark'] .hint.status-ok {
+  color: var(--accent);
+}
+
+html[data-theme='dark'] .default-manager-row {
+  border-color: rgb(94 227 190 / 30%);
+  background: rgb(94 227 190 / 7%);
+}
+
 body {
   background: var(--bg);
   color: var(--text);

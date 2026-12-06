@@ -550,12 +550,17 @@ async function handleCopyItem(raw: unknown, sender: ChromeMessageSender): Promis
     source === null ||
     typeof request.id !== 'string' ||
     typeof request.url !== 'string' ||
-    (request.kind !== 'password' && request.kind !== 'totp')
+    (request.kind !== 'username' && request.kind !== 'password' && request.kind !== 'totp')
   ) {
     return { ok: false };
   }
   const item = await findItem(candidateUrls(request.url, sender), source, request.id);
   if (item === null) return { ok: false };
+  if (request.kind === 'username') {
+    if (item.username.length === 0) return { ok: false };
+    await copyToClipboard(item.username);
+    return { ok: true };
+  }
   if (request.kind === 'password') {
     await copyToClipboard(item.password);
     return { ok: true };
@@ -1065,6 +1070,18 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           sendResponse({ ok: true });
           break;
         }
+        case MSG.SYNC_NOW:
+          if (bitwarden !== null && bitwarden.isReady()) {
+            try {
+              await bitwarden.refresh();
+              sendResponse({ ok: true });
+            } catch {
+              sendResponse({ ok: false });
+            }
+          } else {
+            sendResponse({ ok: false });
+          }
+          break;
         case MSG.RECONNECT_KEEPASS:
           warmKeepass(true);
           sendResponse(statusResponse());

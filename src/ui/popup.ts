@@ -11,6 +11,7 @@ import {
   type UnlockResponse,
 } from '../shared/messages.js';
 import { STRINGS } from './strings.js';
+import { applyTheme, loadTheme, watchSystemTheme } from './theme.js';
 
 function byId(id: string): HTMLElement {
   const element = document.getElementById(id);
@@ -215,6 +216,20 @@ function renderItem(item: Suggestion): HTMLElement {
       actionButton(STRINGS.fillTotp, async () => {
         const result = await fillItem(item, ['totp'], true);
         flashStatus(result?.ok === true ? STRINGS.totpFilled : STRINGS.fillFailed);
+      }),
+    );
+  }
+  if (item.username.length > 0) {
+    actions.append(
+      actionButton(STRINGS.copyUsername, async () => {
+        const result = (await request({
+          type: MSG.COPY_ITEM,
+          source: item.source,
+          id: item.id,
+          kind: 'username',
+          url: pageUrl,
+        })) as { ok: boolean } | null;
+        flashStatus(result?.ok === true ? STRINGS.usernameCopied : STRINGS.copyFailed);
       }),
     );
   }
@@ -498,4 +513,8 @@ chrome.runtime.onMessage.addListener((message) => {
   if (message.type === MSG.STATUS_CHANGED) void refresh();
 });
 
+void loadTheme().then((theme) => {
+  applyTheme(theme);
+  watchSystemTheme(theme);
+});
 void refresh();

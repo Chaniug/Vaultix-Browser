@@ -2,6 +2,7 @@
 import { DEFAULT_FILLER_STEPS, defaultManagerState } from '../core/default-filler.js';
 import { MSG, type StatusResponse } from '../shared/messages.js';
 import { STRINGS } from './strings.js';
+import { applyTheme, isTheme, loadTheme, saveTheme, watchSystemTheme } from './theme.js';
 
 function valueOf(id: string): string {
   const element = document.getElementById(id);
@@ -34,6 +35,11 @@ function checkedOf(id: string): boolean {
 }
 
 async function load(): Promise<void> {
+  const theme = await loadTheme();
+  applyTheme(theme);
+  watchSystemTheme(theme);
+  setValue('theme', theme);
+
   const stored = await chrome.storage.local.get([
     'serverUrl',
     'mode',
@@ -103,7 +109,13 @@ async function save(): Promise<void> {
   const mode = valueOf('mode') === 'vaultwarden' ? 'vaultwarden' : 'bitwarden.cloud';
   const background = lockSetting('background-lock', 5 * 60_000);
   const idle = lockSetting('idle-lock', 15 * 60_000);
+  const theme = valueOf('theme');
   try {
+    if (isTheme(theme)) {
+      await saveTheme(theme);
+      applyTheme(theme);
+      watchSystemTheme(theme);
+    }
     await chrome.storage.local.set({
       serverUrl: valueOf('server-url'),
       mode,
@@ -346,6 +358,17 @@ byId('copy-password-settings').addEventListener('click', () => {
     } catch {
       byId('default-filler-status').textContent = `请手动打开：${copyTargetUrl}`;
     }
+  })();
+});
+
+byId('sync-now').addEventListener('click', () => {
+  void (async () => {
+    const status = byId('sync-status');
+    status.textContent = '正在同步…';
+    const result = (await chrome.runtime.sendMessage({ type: MSG.SYNC_NOW })) as {
+      ok: boolean;
+    } | null;
+    status.textContent = result?.ok === true ? '同步完成' : '未解锁 Bitwarden，无法同步';
   })();
 });
 

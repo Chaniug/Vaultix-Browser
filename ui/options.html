@@ -54,6 +54,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></svg>
             站点范围
           </a>
+          <a href="#appearance">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19" /></svg>
+            外观
+          </a>
           <span class="nav-label">安全</span>
           <a href="#security">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
@@ -86,6 +90,12 @@
             <span>服务地址 <em>自建时填写</em></span>
             <input id="server-url" type="url" placeholder="https://vault.example.com" />
           </label>
+        </div>
+        <div class="card-body" style="padding-top: 0">
+          <div class="inline-row">
+            <button id="sync-now" class="ghost-btn" type="button">立即同步</button>
+            <span id="sync-status" class="hint"></span>
+          </div>
         </div>
       </section>
 
@@ -188,6 +198,28 @@
           <p class="hint">
             「允许所有站点」由你点击后才会申请权限，可随时撤销；精确模式仍可逐条管理。密码库服务端的地址不在此列出，它属于登录所需。
           </p>
+        </div>
+      </section>
+
+          <section class="card" id="appearance">
+            <div class="card-head">
+              <span class="badge source-badge bitwarden" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2" /></svg>
+              </span>
+            <div>
+            <h2>外观</h2>
+            <p>主题跟随系统或手动指定</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <label class="field">
+            <span>界面主题</span>
+            <select id="theme">
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+              <option value="system">跟随系统</option>
+            </select>
+          </label>
         </div>
       </section>
 

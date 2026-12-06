@@ -17,6 +17,8 @@ export const STRINGS = {
   filledWithTotp: '已填充，验证码已复制（30 秒后清空）',
   totpFilled: '验证码已填入并复制',
   fillFailed: '无法在此页面填充',
+  copyUsername: '复制用户名',
+  usernameCopied: '用户名已复制',
   copyPassword: '复制密码',
   copied: '已复制，30 秒后自动清空',
   copyFailed: '复制失败',

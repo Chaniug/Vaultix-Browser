@@ -16,6 +16,8 @@ export const MSG = {
   /** 复制某条目的密码或验证码；UI 只报条目，不持有明文 */
   COPY_ITEM: 'vaultix:copy-item',
   STATUS: 'vaultix:status',
+  /** 设置页手动触发 Bitwarden 同步 */
+  SYNC_NOW: 'vaultix:sync-now',
   /** 后台异步预热完成（KeePassXC 握手 / Bitwarden 会话恢复）后通知 UI 刷新 */
   STATUS_CHANGED: 'vaultix:status-changed',
   UNLOCK: 'vaultix:unlock',
@@ -77,12 +79,16 @@ export interface CopyItemMessage {
   readonly type: typeof MSG.COPY_ITEM;
   readonly source: BackendSource;
   readonly id: string;
-  readonly kind: 'password' | 'totp';
+  readonly kind: 'username' | 'password' | 'totp';
   readonly url: string;
 }
 
 export interface StatusMessage {
   readonly type: typeof MSG.STATUS;
+}
+
+export interface SyncNowMessage {
+  readonly type: typeof MSG.SYNC_NOW;
 }
 
 export interface StatusChangedMessage {
@@ -222,6 +228,7 @@ export type RuntimeMessage =
   | CopyItemMessage
   | StatusMessage
   | StatusChangedMessage
+  | SyncNowMessage
   | UnlockMessage
   | LockMessage
   | SetDefaultSourceMessage

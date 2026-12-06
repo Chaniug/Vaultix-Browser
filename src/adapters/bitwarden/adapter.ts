@@ -143,6 +143,12 @@ export class BitwardenAdapter implements BackendAdapter {
     }
   }
 
+  /** 手动同步：丢弃本地缓存后重新拉取 cipher 列表（对齐 Bitwarden 的 Sync vault now） */
+  async refresh(): Promise<void> {
+    this.cache = null;
+    await this.getCiphers();
+  }
+
   isReady(): boolean {
     return this.session !== null;
   }

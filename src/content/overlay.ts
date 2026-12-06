@@ -46,8 +46,8 @@ export interface OverlayDeps {
     fields: readonly FillField[],
     copyTotp: boolean,
   ) => Promise<FillItemResponse | null>;
-  /** 复制某条目的密码或验证码 */
-  readonly copy: (item: ItemRef, kind: 'password' | 'totp') => Promise<boolean>;
+  /** 复制某条目的用户名 / 密码 / 验证码 */
+  readonly copy: (item: ItemRef, kind: 'username' | 'password' | 'totp') => Promise<boolean>;
   /** 把填充计划写入本页面的输入框 */
   readonly applyPlan: (plan: FillPlan) => number;
   readonly saveCheck: (draft: CredentialDraft) => Promise<SaveCheckResponse | null>;
@@ -461,6 +461,16 @@ export function mountOverlay(
         void useTotp(item);
       });
       actions.append(totpAction);
+    }
+    if (item.username.length > 0) {
+      const copyUser = button(doc, 'vx-btn compact', '复制用户名');
+      copyUser.addEventListener('click', (event) => {
+        event.stopPropagation();
+        void deps.copy(item, 'username').then((ok) => {
+          if (ok) flash('用户名已复制');
+        });
+      });
+      actions.append(copyUser);
     }
     const copyAction = button(doc, 'vx-btn compact', '复制密码');
     copyAction.addEventListener('click', (event) => {

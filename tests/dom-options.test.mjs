@@ -60,6 +60,17 @@ test('接管浏览器填充的引导常驻，并提供一键打开设置', () =>
   assert.equal(doc.getElementById('dismiss-default-filler'), null);
 });
 
+test('Bitwarden 卡片有手动同步入口，外观卡片提供三种主题', () => {
+  const doc = new JSDOM(html).window.document;
+  assert.ok(doc.getElementById('sync-now')?.closest('#bitwarden'));
+  const theme = doc.getElementById('theme');
+  assert.ok(theme?.closest('#appearance'));
+  assert.deepEqual(
+    [...theme.querySelectorAll('option')].map((option) => option.value),
+    ['light', 'dark', 'system'],
+  );
+});
+
 test('设置页加载方案 B 的浅色样式表', () => {
   const doc = new JSDOM(html).window.document;
   const links = [...doc.querySelectorAll('link[rel="stylesheet"]')].map((link) =>

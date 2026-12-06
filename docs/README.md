@@ -11,7 +11,8 @@
 - **Bitwarden 服务完善**（P6）：2FA 方式选择 + token 主动刷新 / 并发去重、保存写回字段保真、默认填充器引导；Bitwarden 通行密钥为实验性（扩展内建 WebAuthn，未经真实服务端验证，见 `05` / `08`）。多凭据认证已加入独立选择窗口，候选只带 opaque id 与展示字段（见 `08` 第 9 节）。
 - **设置体验升级**：STATUS 不再等待 Native Messaging 握手（异步预热 + `STATUS_CHANGED` 刷新）；
   KeePassXC 断连后按状态重新握手；设置页提供「允许所有站点」与锁定档位（含 1/2 小时、从不、
-  休眠跳变检测）；视觉切到浅色分层 + 分组导航（`ui/modern.css`）。
+  休眠跳变检测）；视觉切到浅色分层 + 分组导航（`ui/modern.css`），支持亮/暗/跟随系统主题；
+  对齐 Bitwarden 补上按需申请 `privacy` 的默认密码管理器真开关、复制用户名、Bitwarden 手动同步。
 - 门禁：G1~G7 均可单独运行且全绿（`npm run gate:g1` … `npm run gate:g7`）。
 - 已确认的硬约束：
   - **许可证**：上游 KeePassXC-Browser 与 bitwarden/clients 均为 GPL-3.0 → 本项目同协议。
