@@ -125,6 +125,38 @@
         </button>
       </div>
 
+      <div class="popup-tabs" role="tablist" aria-label="视图">
+        <button id="tab-site" class="popup-tab active" type="button" role="tab">当前站点</button>
+        <button id="tab-vault" class="popup-tab" type="button" role="tab">全部条目</button>
+        <button id="tab-generator" class="popup-tab" type="button" role="tab">生成器</button>
+      </div>
+
+      <input
+        id="vault-search"
+        class="vault-search"
+        type="search"
+        placeholder="搜索名称或用户名"
+        hidden
+      />
+
+      <section id="generator-panel" class="generator-panel" hidden>
+        <label class="field">
+          <span>长度 <b id="generator-length-value">20</b></span>
+          <input id="generator-length" type="range" min="8" max="64" value="20" />
+        </label>
+        <div class="generator-flags">
+          <label><input id="gen-upper" type="checkbox" checked /> 大写</label>
+          <label><input id="gen-lower" type="checkbox" checked /> 小写</label>
+          <label><input id="gen-digits" type="checkbox" checked /> 数字</label>
+          <label><input id="gen-symbols" type="checkbox" checked /> 符号</label>
+        </div>
+        <output id="generator-output" class="generator-output"></output>
+        <div class="cred-actions">
+          <button id="generator-refresh" class="act primary" type="button">重新生成</button>
+          <button id="generator-copy" class="act" type="button">复制</button>
+        </div>
+      </section>
+
       <main id="results" class="results" aria-live="polite"></main>
 
       <footer class="popup-footer">

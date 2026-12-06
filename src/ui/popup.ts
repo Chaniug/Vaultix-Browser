@@ -10,6 +10,7 @@ import {
   type TwoFactorOption,
   type UnlockResponse,
 } from '../shared/messages.js';
+import { generatePassword } from '../core/generator.js';
 import { STRINGS } from './strings.js';
 import { applyTheme, loadTheme, watchSystemTheme } from './theme.js';
 
@@ -45,12 +46,22 @@ const sourceTabs: Record<BackendSource, HTMLButtonElement> = {
   keepassxc: byId('source-keepassxc') as HTMLButtonElement,
   bitwarden: byId('source-bitwarden') as HTMLButtonElement,
 };
+const viewTabs = {
+  site: byId('tab-site') as HTMLButtonElement,
+  vault: byId('tab-vault') as HTMLButtonElement,
+  generator: byId('tab-generator') as HTMLButtonElement,
+};
+const vaultSearch = byId('vault-search') as HTMLInputElement;
+const generatorPanel = byId('generator-panel');
+const generatorOutput = byId('generator-output') as HTMLOutputElement;
+const generatorLength = byId('generator-length') as HTMLInputElement;
 
 let baseStatus: string = STRINGS.locked;
 let flashTimer: ReturnType<typeof setTimeout> | null = null;
 /** 当前标签页地址；填充与"本站启用"都针对它 */
 let pageUrl = '';
 let siteGranted = false;
+let activeTab: keyof typeof viewTabs = 'site';
 
 function sourceLabel(source: BackendSource): string {
   return source === 'bitwarden' ? 'Bitwarden' : 'KeePassXC';
@@ -142,6 +153,7 @@ async function fillItem(
   item: Suggestion,
   fields: readonly FillField[],
   copyTotp: boolean,
+  vaultMode = false,
 ): Promise<FillItemResponse | null> {
   return (await request({
     type: MSG.FILL_ITEM,
@@ -150,6 +162,7 @@ async function fillItem(
     fields,
     url: pageUrl,
     copyTotp,
+    ...(vaultMode ? { allowAnyUrl: true } : {}),
   })) as FillItemResponse | null;
 }
 
@@ -169,7 +182,7 @@ function actionButton(
   return button;
 }
 
-function renderItem(item: Suggestion): HTMLElement {
+function renderItem(item: Suggestion, vaultMode = false): HTMLElement {
   const row = document.createElement('article');
   row.className = 'cred-card';
   row.setAttribute('role', 'button');
@@ -199,7 +212,7 @@ function renderItem(item: Suggestion): HTMLElement {
   row.append(head);
 
   const fillAll = async (): Promise<void> => {
-    const result = await fillItem(item, ['username', 'password', 'totp'], item.hasTotp);
+    const result = await fillItem(item, ['username', 'password', 'totp'], item.hasTotp, vaultMode);
     if (result?.ok !== true) {
       flashStatus(STRINGS.fillFailed);
       return;
@@ -214,35 +227,39 @@ function renderItem(item: Suggestion): HTMLElement {
   if (item.hasTotp) {
     actions.append(
       actionButton(STRINGS.fillTotp, async () => {
-        const result = await fillItem(item, ['totp'], true);
+        const result = await fillItem(item, ['totp'], true, vaultMode);
         flashStatus(result?.ok === true ? STRINGS.totpFilled : STRINGS.fillFailed);
       }),
     );
   }
+  const copy = async (kind: 'username' | 'password' | 'totp'): Promise<boolean> => {
+    const result = (await request({
+      type: MSG.COPY_ITEM,
+      source: item.source,
+      id: item.id,
+      kind,
+      url: pageUrl,
+      ...(vaultMode ? { allowAnyUrl: true } : {}),
+    })) as { ok: boolean } | null;
+    return result?.ok === true;
+  };
   if (item.username.length > 0) {
     actions.append(
       actionButton(STRINGS.copyUsername, async () => {
-        const result = (await request({
-          type: MSG.COPY_ITEM,
-          source: item.source,
-          id: item.id,
-          kind: 'username',
-          url: pageUrl,
-        })) as { ok: boolean } | null;
-        flashStatus(result?.ok === true ? STRINGS.usernameCopied : STRINGS.copyFailed);
+        flashStatus((await copy('username')) ? STRINGS.usernameCopied : STRINGS.copyFailed);
+      }),
+    );
+  }
+  if (item.hasTotp) {
+    actions.append(
+      actionButton(STRINGS.copyTotp, async () => {
+        flashStatus((await copy('totp')) ? STRINGS.totpCopied : STRINGS.copyFailed);
       }),
     );
   }
   actions.append(
     actionButton(STRINGS.copyPassword, async () => {
-      const result = (await request({
-        type: MSG.COPY_ITEM,
-        source: item.source,
-        id: item.id,
-        kind: 'password',
-        url: pageUrl,
-      })) as { ok: boolean } | null;
-      flashStatus(result?.ok === true ? STRINGS.copied : STRINGS.copyFailed);
+      flashStatus((await copy('password')) ? STRINGS.copied : STRINGS.copyFailed);
     }),
   );
   row.append(actions);
@@ -340,9 +357,47 @@ async function toggleSiteOptIn(): Promise<void> {
   await refreshSiteOptIn();
 }
 
+function refreshGenerator(): void {
+  byId('generator-length-value').textContent = generatorLength.value;
+  generatorOutput.textContent = generatePassword({
+    length: Number(generatorLength.value),
+    upper: (byId('gen-upper') as HTMLInputElement).checked,
+    lower: (byId('gen-lower') as HTMLInputElement).checked,
+    digits: (byId('gen-digits') as HTMLInputElement).checked,
+    symbols: (byId('gen-symbols') as HTMLInputElement).checked,
+  });
+}
+
+async function renderVault(): Promise<void> {
+  const result = (await request({ type: MSG.LIST_ALL })) as SearchView | null;
+  const query = vaultSearch.value.trim().toLowerCase();
+  const items = (result?.items ?? []).filter(
+    (item) =>
+      item.name.toLowerCase().includes(query) || item.username.toLowerCase().includes(query),
+  );
+  resultsEl.replaceChildren();
+  if (items.length === 0) {
+    resultsEl.append(stateBox(STRINGS.noItems));
+    return;
+  }
+  for (const item of items) resultsEl.append(renderItem(item, true));
+}
+
 async function refresh(): Promise<void> {
   const status = (await request({ type: MSG.STATUS })) as StatusResponse;
   setState(status);
+
+  generatorPanel.hidden = activeTab !== 'generator';
+  vaultSearch.hidden = activeTab !== 'vault';
+  resultsEl.hidden = activeTab === 'generator';
+  for (const [name, button] of Object.entries(viewTabs)) {
+    button.classList.toggle('active', name === activeTab);
+    button.setAttribute('aria-selected', String(name === activeTab));
+  }
+  if (activeTab === 'generator') {
+    refreshGenerator();
+    return;
+  }
 
   if (!status.anyReady) {
     // 两库都不可用。此时 KeePassXC 必然未配对（否则 anyReady 为 true）：
@@ -372,6 +427,11 @@ async function refresh(): Promise<void> {
     siteHostEl.textContent = tab.url;
   }
   void refreshSiteOptIn();
+
+  if (activeTab === 'vault') {
+    await renderVault();
+    return;
+  }
 
   resultsEl.replaceChildren(stateBox(STRINGS.searching, true));
   const result = (await request({
@@ -486,6 +546,35 @@ async function lock(): Promise<void> {
   await send(MSG.LOCK);
   await refresh();
 }
+
+viewTabs.site.addEventListener('click', () => {
+  activeTab = 'site';
+  void refresh();
+});
+viewTabs.vault.addEventListener('click', () => {
+  activeTab = 'vault';
+  void refresh();
+});
+viewTabs.generator.addEventListener('click', () => {
+  activeTab = 'generator';
+  void refresh();
+});
+vaultSearch.addEventListener('input', () => {
+  void renderVault();
+});
+generatorLength.addEventListener('input', refreshGenerator);
+for (const id of ['gen-upper', 'gen-lower', 'gen-digits', 'gen-symbols']) {
+  byId(id).addEventListener('change', refreshGenerator);
+}
+byId('generator-refresh').addEventListener('click', () => {
+  refreshGenerator();
+  flashStatus('已重新生成');
+});
+byId('generator-copy').addEventListener('click', () => {
+  void send(MSG.COPY, { text: generatorOutput.textContent, ttlMs: 30_000 });
+  flashStatus(STRINGS.copied);
+});
+refreshGenerator();
 
 byId('unlock').addEventListener('click', () => {
   void unlock();

@@ -389,6 +389,20 @@ async function findItem(
   return null;
 }
 
+/** 用户从「全部条目」显式选中：不按 URL 匹配，只按来源 + id 找条目 */
+async function findAnyItem(source: BackendSource, id: string): Promise<CredentialItem | null> {
+  const adapters = await ensureAdapters();
+  const lists = await Promise.all(adapters.map((adapter) => adapter.listAll()));
+  return lists.flat().find((item) => item.source === source && item.id === id) ?? null;
+}
+
+/** 全部条目：只列支持 listAll 的后端，屏蔽不影响查看，只影响填充 */
+async function handleListAll(): Promise<SearchView> {
+  const adapters = await ensureAdapters();
+  const items = (await Promise.all(adapters.map((adapter) => adapter.listAll()))).flat();
+  return toSearchView(items);
+}
+
 function statusResponse(): StatusResponse {
   const bwReady = bitwarden?.isReady() ?? false;
   const kpReady = keepass?.isReady() ?? false;
@@ -590,7 +604,10 @@ async function handleFillItem(
     return { ok: false, code: ERROR_CODES.UNKNOWN };
   }
   const fields = raw.fields.filter(isFillField);
-  const item = await findItem(candidateUrls(raw.url, sender), source, raw.id);
+  const item =
+    raw.allowAnyUrl === true
+      ? await findAnyItem(source, raw.id)
+      : await findItem(candidateUrls(raw.url, sender), source, raw.id);
   if (item === null) return { ok: false, code: ERROR_CODES.BACKEND_NOT_READY };
 
   const fresh = await fetchFreshTotp(item, fields.includes('totp'));
@@ -627,7 +644,10 @@ async function handleCopyItem(raw: unknown, sender: ChromeMessageSender): Promis
   ) {
     return { ok: false };
   }
-  const item = await findItem(candidateUrls(request.url, sender), source, request.id);
+  const item =
+    request.allowAnyUrl === true
+      ? await findAnyItem(source, request.id)
+      : await findItem(candidateUrls(request.url, sender), source, request.id);
   if (item === null) return { ok: false };
   if (request.kind === 'username') {
     if (item.username.length === 0) return { ok: false };
@@ -1096,6 +1116,9 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           break;
         case MSG.SEARCH:
           sendResponse(await handleSearch(raw.url));
+          break;
+        case MSG.LIST_ALL:
+          sendResponse(await handleListAll());
           break;
         case MSG.PAGE_SUGGESTIONS:
           sendResponse(await handlePageSuggestions(raw, sender));

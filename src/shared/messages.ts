@@ -8,6 +8,8 @@ import type { ErrorCode } from './errors.js';
 
 export const MSG = {
   SEARCH: 'vaultix:search',
+  /** 全部条目视图：不经 URL 匹配，列出所有后端的条目 */
+  LIST_ALL: 'vaultix:list-all',
   /** 低层：把已解析好的填充计划交给内容脚本写入输入框（仅 background → content） */
   FILL: 'vaultix:fill',
   /** 统一填充服务：按「来源 + 条目 + 字段」填充（popup / content → background） */
@@ -48,6 +50,10 @@ export interface SearchMessage {
   readonly url: string;
 }
 
+export interface ListAllMessage {
+  readonly type: typeof MSG.LIST_ALL;
+}
+
 export interface FillMessage {
   readonly type: typeof MSG.FILL;
   readonly plan: FillPlan;
@@ -63,6 +69,8 @@ export interface FillItemMessage {
   readonly url: string;
   /** 填充的同时把验证码复制到剪贴板（沿用 S-5 的 30 秒自动清空） */
   readonly copyTotp: boolean;
+  /** 用户从「全部条目」显式选中时允许跨站点按 id 取条目；仍需后端能解密 */
+  readonly allowAnyUrl?: boolean;
 }
 
 export interface FillItemResponse {
@@ -83,6 +91,7 @@ export interface CopyItemMessage {
   readonly id: string;
   readonly kind: 'username' | 'password' | 'totp';
   readonly url: string;
+  readonly allowAnyUrl?: boolean;
 }
 
 export interface StatusMessage {
@@ -229,6 +238,7 @@ export interface SaveDecisionMessage {
 
 export type RuntimeMessage =
   | SearchMessage
+  | ListAllMessage
   | FillMessage
   | FillItemMessage
   | CopyItemMessage
