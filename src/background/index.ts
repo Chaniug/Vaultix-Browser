@@ -329,6 +329,7 @@ function statusResponse(): StatusResponse {
     bitwardenReady: bwReady,
     bitwardenConfigured: Boolean(settings.serverUrl && settings.email),
     keepassReady: kpReady,
+    keepassConfigured: settings.association !== null,
     needsAssociation: keepass !== null && !kpReady,
     anyReady: bwReady || kpReady,
     canWrite:
@@ -1064,6 +1065,10 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           sendResponse({ ok: true });
           break;
         }
+        case MSG.RECONNECT_KEEPASS:
+          warmKeepass(true);
+          sendResponse(statusResponse());
+          break;
         case MSG.ASSOCIATE: {
           if (!keepass) {
             keepass = createKeePassRpcAdapter({
@@ -1076,6 +1081,8 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
             const association = await keepass.associate();
             settings = { ...settings, association };
             await chrome.storage.local.set({ association });
+            // 配对信息已写入，让设置页刷新「已连接 / 已配对但未连接」状态
+            notifyStatusChanged();
             sendResponse({ ok: true });
           } catch (error) {
             const code = toErrorCode(error);

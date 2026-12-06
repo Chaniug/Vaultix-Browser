@@ -99,8 +99,13 @@
         </div>
         <div class="card-body">
           <div class="inline-row">
-            <button id="associate" class="ghost-btn" type="button">配对 KeePassXC</button>
             <span id="association-status" class="hint"></span>
+          </div>
+          <div class="inline-row">
+            <button id="associate" class="ghost-btn" type="button">配对 KeePassXC</button>
+            <button id="reconnect-keepass" class="ghost-btn" type="button" hidden>
+              重新连接
+            </button>
           </div>
           <p class="hint">需先安装 keepassxc-proxy，并在 KeePassXC 设置中允许本扩展连接。</p>
         </div>
@@ -139,17 +144,19 @@
                 <svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 5-3 8-7 9-4-1-7-4-7-9V6z" /></svg>
               </span>
           <div>
-            <h2>设为默认填充器</h2>
-            <p>让 Vaultix 取代浏览器自带的密码填充</p>
+            <h2>接管浏览器密码填充</h2>
+            <p>浏览器没有提供"设为默认"接口，按下面步骤关闭自带填充即可由 Vaultix 接管</p>
           </div>
         </div>
         <div class="card-body">
           <div id="default-filler-guide"></div>
           <div class="inline-row">
+            <button id="open-password-settings" class="primary-btn" type="button">
+              打开浏览器密码设置
+            </button>
             <button id="copy-password-settings" class="ghost-btn" type="button">
               复制设置地址
             </button>
-            <button id="dismiss-default-filler" class="ghost-btn" type="button">不再提示</button>
             <span id="default-filler-status" class="hint"></span>
           </div>
         </div>

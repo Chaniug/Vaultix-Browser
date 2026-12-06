@@ -99,6 +99,7 @@ interface ChromeScripting {
 }
 
 interface ChromeTabs {
+  create(options: ChromeMessage): Promise<ChromeTab>;
   query(queryInfo: ChromeMessage): Promise<ChromeTab[]>;
   sendMessage(tabId: number, message: ChromeMessage): Promise<ChromeMessage>;
 }

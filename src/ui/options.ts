@@ -1,6 +1,6 @@
 /** Options UI：只保存非敏感配置；主密码与派生密钥永不写入 storage.local（S-1）。 */
-import { DEFAULT_FILLER_STEPS, shouldShowDefaultFillerHint } from '../core/default-filler.js';
-import { MSG } from '../shared/messages.js';
+import { DEFAULT_FILLER_STEPS } from '../core/default-filler.js';
+import { MSG, type StatusResponse } from '../shared/messages.js';
 import { STRINGS } from './strings.js';
 
 function valueOf(id: string): string {
@@ -68,8 +68,9 @@ async function load(): Promise<void> {
   // 未设置过时默认开启（后台用的是同一套默认值）
   setChecked('auto-fill-on-load', stored.autoFillOnLoad !== false);
   await refreshAllowAll();
+  await renderAssociationStatus();
   await renderSites();
-  await renderDefaultFiller();
+  renderDefaultFiller();
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -199,6 +200,29 @@ async function renderSites(): Promise<void> {
   }
 }
 
+/** 设置页主动查询连接状态；已配对但掉线时才显示「重新连接」 */
+async function renderAssociationStatus(): Promise<void> {
+  const status = (await chrome.runtime.sendMessage({
+    type: MSG.STATUS,
+  })) as unknown as StatusResponse | null;
+  const el = byId('association-status');
+  const reconnect = byId('reconnect-keepass') as HTMLButtonElement;
+  const paired = status?.keepassConfigured === true;
+
+  reconnect.hidden = !paired;
+  if (status?.keepassReady === true) {
+    el.textContent = '✓ 已连接 KeePassXC，可直接使用桌面库凭证';
+    el.className = 'hint status-ok';
+    return;
+  }
+  el.className = 'hint status-off';
+  if (paired) {
+    el.textContent = '已配对但当前未连接：请确认 KeePassXC 正在运行且浏览器集成已启用';
+  } else {
+    el.textContent = '未配对：安装 keepassxc-proxy 并允许本扩展连接后，点「配对 KeePassXC」';
+  }
+}
+
 async function associate(): Promise<void> {
   const statusEl = byId('association-status');
   statusEl.textContent = '正在配对…请在 KeePassXC 弹窗里点「允许」';
@@ -208,7 +232,8 @@ async function associate(): Promise<void> {
       code?: string;
     } | null;
     if (result?.ok) {
-      statusEl.textContent = '✓ 配对成功';
+      // 配对成功后后台会广播 STATUS_CHANGED，届时状态栏自动刷新
+      statusEl.textContent = '✓ 配对成功，正在连接…';
       return;
     }
     statusEl.textContent =
@@ -220,19 +245,17 @@ async function associate(): Promise<void> {
   } catch {
     statusEl.textContent = STRINGS.pairFailed;
   }
+  await renderAssociationStatus();
 }
 
 let copyTargetUrl = '';
 
-/** 渲染「设为默认填充器」引导：扩展无法直接覆盖浏览器原生管理器，只能给出可照做的步骤 */
-async function renderDefaultFiller(): Promise<void> {
-  const card = byId('default-filler-card');
+/**
+ * 常驻显示「接管浏览器密码填充」引导。
+ * 浏览器没有给扩展设默认的 API，这必须是用户随时可找到的入口，不能被"不再提示"藏掉。
+ */
+function renderDefaultFiller(): void {
   const container = byId('default-filler-guide');
-  const stored = await chrome.storage.local.get(['defaultFillerHintDismissed', 'autoFillOnLoad']);
-  const dismissed = stored.defaultFillerHintDismissed === true;
-  const configured = stored.autoFillOnLoad === true && dismissed;
-  card.hidden = !shouldShowDefaultFillerHint(dismissed, configured);
-
   container.replaceChildren();
   for (const guide of DEFAULT_FILLER_STEPS) {
     const block = document.createElement('div');
@@ -265,10 +288,23 @@ byId('copy-password-settings').addEventListener('click', () => {
   })();
 });
 
-byId('dismiss-default-filler').addEventListener('click', () => {
+byId('open-password-settings').addEventListener('click', () => {
   void (async () => {
-    await chrome.storage.local.set({ defaultFillerHintDismissed: true });
-    byId('default-filler-card').hidden = true;
+    if (copyTargetUrl.length === 0) return;
+    try {
+      await chrome.tabs.create({ url: copyTargetUrl });
+      byId('default-filler-status').textContent = '已打开浏览器密码设置，请关闭自带保存与自动填充';
+    } catch {
+      byId('default-filler-status').textContent = `无法直接打开，请手动访问：${copyTargetUrl}`;
+    }
+  })();
+});
+
+byId('reconnect-keepass').addEventListener('click', () => {
+  void (async () => {
+    byId('association-status').textContent = '正在重新连接…';
+    await chrome.runtime.sendMessage({ type: MSG.RECONNECT_KEEPASS });
+    await renderAssociationStatus();
   })();
 });
 
@@ -304,6 +340,10 @@ chrome.permissions.onAdded.addListener(() => {
 chrome.permissions.onRemoved.addListener(() => {
   void refreshAllowAll();
   void renderSites();
+});
+
+chrome.runtime.onMessage.addListener((message) => {
+  if (message.type === MSG.STATUS_CHANGED) void renderAssociationStatus();
 });
 
 void load();

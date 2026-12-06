@@ -357,6 +357,15 @@ body.options {
   color: var(--muted);
 }
 
+.hint.status-ok {
+  color: #1c8a70;
+  font-weight: 600;
+}
+
+.hint.status-off {
+  color: var(--muted);
+}
+
 .callout {
   border-color: rgb(79 99 216 / 22%);
   border-radius: 10px;

@@ -22,6 +22,8 @@ export const MSG = {
   LOCK: 'vaultix:lock',
   SET_DEFAULT_SOURCE: 'vaultix:set-default-source',
   ASSOCIATE: 'vaultix:associate',
+  /** 用户在设置页手动触发 KeePassXC 重连（强制跳过预热冷却） */
+  RECONNECT_KEEPASS: 'vaultix:reconnect-keepass',
   /** 页面内浮层取当前站点的候选（不含密码） */
   PAGE_SUGGESTIONS: 'vaultix:page-suggestions',
   /** 通行密钥：可用性 / 注册 / 断言（KeePassXC 桌面端或 Bitwarden 扩展内完成密码学） */
@@ -125,6 +127,10 @@ export interface AssociateMessage {
   readonly type: typeof MSG.ASSOCIATE;
 }
 
+export interface ReconnectKeePassMessage {
+  readonly type: typeof MSG.RECONNECT_KEEPASS;
+}
+
 export interface CopyMessage {
   readonly type: typeof MSG.COPY;
   readonly text: string;
@@ -220,6 +226,7 @@ export type RuntimeMessage =
   | LockMessage
   | SetDefaultSourceMessage
   | AssociateMessage
+  | ReconnectKeePassMessage
   | CopyMessage
   | PageSuggestionsMessage
   | PasskeyAvailableMessage
@@ -237,6 +244,8 @@ export interface StatusResponse {
   readonly bitwardenReady: boolean;
   readonly bitwardenConfigured: boolean;
   readonly keepassReady: boolean;
+  /** 是否已有配对信息；用来区分「未配对」与「已配对但掉线」 */
+  readonly keepassConfigured: boolean;
   readonly needsAssociation: boolean;
   readonly canWrite: boolean;
   /** 是否有任一后端可取用凭证 */

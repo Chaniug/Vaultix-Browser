@@ -44,6 +44,21 @@ test('站点范围提供独立的全站授权按钮', () => {
   assert.ok(button.closest('#sites'));
 });
 
+test('KeePassXC 有常驻状态栏与手动重连入口', () => {
+  const doc = new JSDOM(html).window.document;
+  assert.ok(doc.getElementById('association-status')?.closest('#keepassxc'));
+  assert.ok(doc.getElementById('reconnect-keepass')?.closest('#keepassxc'));
+});
+
+test('接管浏览器填充的引导常驻，并提供一键打开设置', () => {
+  const doc = new JSDOM(html).window.document;
+  const card = doc.getElementById('default-filler-card');
+  assert.ok(card);
+  assert.equal(card.hasAttribute('hidden'), false);
+  assert.ok(doc.getElementById('open-password-settings'));
+  assert.equal(doc.getElementById('dismiss-default-filler'), null);
+});
+
 test('设置页加载方案 B 的浅色样式表', () => {
   const doc = new JSDOM(html).window.document;
   const links = [...doc.querySelectorAll('link[rel="stylesheet"]')].map((link) =>
