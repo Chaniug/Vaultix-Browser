@@ -17,6 +17,15 @@ test('没有逐项覆盖时不写入 autoFillOnLoad，UI 跟随全局设置', ()
   assert.equal(JSON.stringify(view).includes('secret'), false);
 });
 
+test('首个 URI 作为打开站点入口透传，不携带密码', () => {
+  const view = toSuggestion({
+    ...base,
+    uris: [{ uri: 'https://github.com' }, { uri: 'https://gist.github.com' }],
+  });
+  assert.equal(view.url, 'https://github.com');
+  assert.equal(JSON.stringify(view).includes(base.password), false);
+});
+
 test('服务端逐项覆盖透传为布尔值，非法类型忽略', () => {
   assert.equal(
     toSuggestion({ ...base, meta: { autofillOnPageLoad: false } }).autoFillOnLoad,

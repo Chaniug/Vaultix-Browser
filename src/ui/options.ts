@@ -4,7 +4,17 @@ import { DEFAULT_FILLER_STEPS, defaultManagerState } from '../core/default-fille
 import type { UriMatchType } from '../core/types.js';
 import { MSG, type StatusResponse } from '../shared/messages.js';
 import { STRINGS } from './strings.js';
-import { applyTheme, isTheme, loadTheme, saveTheme, watchSystemTheme } from './theme.js';
+import {
+  ANIMATIONS_KEY,
+  DENSITY_KEY,
+  initAppearance,
+  isDensity,
+  isTheme,
+  loadAnimations,
+  loadDensity,
+  loadTheme,
+  saveTheme,
+} from './theme.js';
 
 function valueOf(id: string): string {
   const element = document.getElementById(id);
@@ -66,10 +76,15 @@ function checkedOf(id: string): boolean {
 }
 
 async function load(): Promise<void> {
-  const theme = await loadTheme();
-  applyTheme(theme);
-  watchSystemTheme(theme);
+  await initAppearance();
+  const [theme, density, animations] = await Promise.all([
+    loadTheme(),
+    loadDensity(),
+    loadAnimations(),
+  ]);
   setValue('theme', theme);
+  setValue('density', density);
+  setChecked('animations', animations);
 
   const stored = await chrome.storage.local.get([
     'serverUrl',
@@ -148,12 +163,11 @@ async function save(): Promise<void> {
   const idle = lockSetting('idle-lock', 15 * 60_000);
   const theme = valueOf('theme');
   try {
-    if (isTheme(theme)) {
-      await saveTheme(theme);
-      applyTheme(theme);
-      watchSystemTheme(theme);
-    }
+    if (isTheme(theme)) await saveTheme(theme);
     await chrome.storage.local.set({
+      [DENSITY_KEY]: isDensity(valueOf('density')) ? valueOf('density') : 'comfortable',
+      [ANIMATIONS_KEY]: checkedOf('animations'),
+
       serverUrl: valueOf('server-url'),
       mode,
       email: valueOf('email'),
@@ -174,6 +188,7 @@ async function save(): Promise<void> {
         : 'domain',
     });
     await chrome.runtime.sendMessage({ type: MSG.RELOAD_SETTINGS });
+    await initAppearance();
     toast(STRINGS.saved);
   } catch {
     toast('保存失败', true);

@@ -16,6 +16,8 @@ export interface Suggestion {
   readonly hasTotp: boolean;
   /** 服务端条目自带的逐项自动填充覆盖；undefined 表示跟随全局设置 */
   readonly autoFillOnLoad?: boolean;
+  /** 第一个已保存 URI，用于「打开站点改密」；不含密码 */
+  readonly url?: string;
 }
 
 export interface SearchView {
@@ -35,6 +37,7 @@ export function toSuggestion(item: CredentialItem): Suggestion {
     username: item.username,
     hasTotp: item.totp !== undefined && item.totp.length > 0,
     ...(typeof override === 'boolean' ? { autoFillOnLoad: override } : {}),
+    ...(typeof item.uris?.[0]?.uri === 'string' ? { url: item.uris[0].uri } : {}),
   };
 }
 

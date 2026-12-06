@@ -72,6 +72,17 @@ test('屏蔽 / 排除域名与默认 URI 匹配策略都有持久入口', () => 
   );
 });
 
+test('外观卡片提供紧凑模式与动画开关', () => {
+  const doc = new JSDOM(html).window.document;
+  const density = doc.getElementById('density');
+  assert.ok(density?.closest('#appearance'));
+  assert.deepEqual(
+    [...density.querySelectorAll('option')].map((option) => option.value),
+    ['comfortable', 'compact'],
+  );
+  assert.ok(doc.getElementById('animations')?.closest('#appearance'));
+});
+
 test('Bitwarden 卡片有手动同步入口，外观卡片提供三种主题', () => {
   const doc = new JSDOM(html).window.document;
   assert.ok(doc.getElementById('sync-now')?.closest('#bitwarden'));

@@ -145,6 +145,41 @@ body.popup {
   box-shadow: var(--shadow);
 }
 
+.site-mark {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: #e8efff;
+  color: #3f52c4;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.site-mark[data-tone='1'] {
+  background: #e6f6f1;
+  color: #1c8a70;
+}
+.site-mark[data-tone='2'] {
+  background: #f3ecff;
+  color: #7655c9;
+}
+.site-mark[data-tone='3'] {
+  background: #fff1e3;
+  color: #b47722;
+}
+.site-mark[data-tone='4'] {
+  background: #ffe9ed;
+  color: #c4434d;
+}
+
+html[data-theme='dark'] .site-mark {
+  background: #26334f;
+  color: #9db2ff;
+}
+
 .cred-card:hover,
 .cred-card:focus-visible {
   border-color: rgb(79 99 216 / 40%);
@@ -540,6 +575,28 @@ body.options {
   .options-nav .nav-label {
     display: none;
   }
+}
+
+html[data-density='compact'] .cred-card {
+  padding: 7px 9px;
+}
+
+html[data-density='compact'] .cred-actions {
+  margin-top: 7px;
+  gap: 5px;
+}
+
+html[data-density='compact'] .popup-header,
+html[data-density='compact'] .card-head {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+html[data-motion='off'] *,
+html[data-motion='off'] *::before,
+html[data-motion='off'] *::after {
+  transition: none !important;
+  animation: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

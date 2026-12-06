@@ -12,7 +12,7 @@ import {
 } from '../shared/messages.js';
 import { generatePassword } from '../core/generator.js';
 import { STRINGS } from './strings.js';
-import { applyTheme, loadTheme, watchSystemTheme } from './theme.js';
+import { initAppearance } from './theme.js';
 
 function byId(id: string): HTMLElement {
   const element = document.getElementById(id);
@@ -69,6 +69,18 @@ function sourceLabel(source: BackendSource): string {
 
 function sourceBadge(source: BackendSource): string {
   return source === 'bitwarden' ? 'BW' : 'KP';
+}
+
+/** 本地生成的站点徽章：不请求远程图标服务，也不泄露条目内容 */
+function siteMonogram(item: Suggestion): string {
+  const text = item.name.length > 0 ? item.name : item.username;
+  return text.trim().charAt(0).toUpperCase() || '?';
+}
+
+function badgeTone(text: string): string {
+  let hash = 0;
+  for (const char of text) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return String(hash % 5);
 }
 
 /** 短暂显示操作反馈，随后恢复真实状态文字。 */
@@ -196,6 +208,13 @@ function renderItem(item: Suggestion, vaultMode = false): HTMLElement {
   badge.textContent = sourceBadge(item.source);
   head.append(badge);
 
+  const mark = document.createElement('span');
+  mark.className = 'site-mark';
+  mark.textContent = siteMonogram(item);
+  mark.dataset.tone = badgeTone(item.name);
+  mark.setAttribute('aria-hidden', 'true');
+  head.append(mark);
+
   const meta = document.createElement('div');
   meta.className = 'cred-meta';
   const title = document.createElement('strong');
@@ -262,6 +281,18 @@ function renderItem(item: Suggestion, vaultMode = false): HTMLElement {
       flashStatus((await copy('password')) ? STRINGS.copied : STRINGS.copyFailed);
     }),
   );
+  if (item.url !== undefined && /^https:\/\//i.test(item.url)) {
+    actions.append(
+      actionButton(STRINGS.openSite, async () => {
+        try {
+          await chrome.tabs.create({ url: item.url });
+          flashStatus(STRINGS.openSiteDone);
+        } catch {
+          flashStatus(STRINGS.openSiteFailed);
+        }
+      }),
+    );
+  }
   row.append(actions);
 
   // 点整行即填充；点行内按钮只触发按钮自身的动作
@@ -606,8 +637,5 @@ chrome.runtime.onMessage.addListener((message) => {
   if (message.type === MSG.STATUS_CHANGED) void refresh();
 });
 
-void loadTheme().then((theme) => {
-  applyTheme(theme);
-  watchSystemTheme(theme);
-});
+void initAppearance();
 void refresh();
