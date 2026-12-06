@@ -1,5 +1,6 @@
 /** 扩展内部消息协议。所有消息只在扩展进程间传递，不进入页面上下文（S-4）。 */
 import type { FillField, FillPlan } from '../core/fill.js';
+import type { PasskeyCandidateView } from '../core/passkey-selection.js';
 import type { SaveAction, SaveTarget } from '../core/save.js';
 import type { SearchView } from '../core/suggest.js';
 import type { BackendSource, CredentialDraft, SaveResult } from '../core/types.js';
@@ -21,10 +22,14 @@ export const MSG = {
   ASSOCIATE: 'vaultix:associate',
   /** 页面内浮层取当前站点的候选（不含密码） */
   PAGE_SUGGESTIONS: 'vaultix:page-suggestions',
-  /** 通行密钥：是否可用 / 注册 / 断言（密码学与存储由 KeePassXC 完成） */
+  /** 通行密钥：可用性 / 注册 / 断言（KeePassXC 桌面端或 Bitwarden 扩展内完成密码学） */
   PASSKEY_AVAILABLE: 'vaultix:passkey-available',
   PASSKEY_REGISTER: 'vaultix:passkey-register',
   PASSKEY_GET: 'vaultix:passkey-get',
+  /** 选择窗口读取待选候选 / 回传决定 / 后台异步下发结果 */
+  PASSKEY_PENDING: 'vaultix:passkey-pending',
+  PASSKEY_SELECT: 'vaultix:passkey-select',
+  PASSKEY_RESULT: 'vaultix:passkey-result',
   SAVE_CANDIDATE: 'vaultix:save-candidate',
   PENDING_SAVE: 'vaultix:pending-save',
   SAVE_DECISION: 'vaultix:save-decision',
@@ -137,16 +142,45 @@ export interface PasskeyAvailableMessage {
 export interface PasskeyOptionsMessage {
   readonly type: typeof MSG.PASSKEY_REGISTER | typeof MSG.PASSKEY_GET;
   readonly options: Record<string, unknown>;
+  /** 页面侧请求 id：多候选时后台用它把异步结果送回同一个中继 */
+  readonly requestId?: string;
 }
 
 export interface PasskeyResponse {
   readonly ok: boolean;
   /** 扩展不负责这次请求，交回浏览器原生实现 */
   readonly fallback?: boolean;
-  /** 成功时是 KeePassXC 返回的 PublicKeyCredential JSON（base64 字符串） */
+  /** 成功时是 PublicKeyCredential JSON（base64 字符串） */
   readonly credential?: Record<string, unknown>;
-  /** 失败时是 KeePassXC 的错误码 */
+  /** 失败时是 WebAuthn 错误码 */
   readonly errorCode?: number;
+  /** true = 已弹出选择窗口，结果通过 PASSKEY_RESULT 异步下发 */
+  readonly pending?: boolean;
+}
+
+/** 选择窗口按 requestId 取候选；只有展示字段，没有私钥与后端标识 */
+export interface PasskeyPendingMessage {
+  readonly type: typeof MSG.PASSKEY_PENDING;
+  readonly requestId: string;
+}
+
+export interface PasskeyPendingResponse {
+  readonly candidates: readonly PasskeyCandidateView[];
+  readonly origin: string;
+  readonly expiresAt: number;
+}
+
+/** candidateId = null 表示用户取消 */
+export interface PasskeySelectMessage {
+  readonly type: typeof MSG.PASSKEY_SELECT;
+  readonly requestId: string;
+  readonly candidateId: string | null;
+}
+
+export interface PasskeyResultMessage {
+  readonly type: typeof MSG.PASSKEY_RESULT;
+  readonly requestId: string;
+  readonly result: PasskeyResponse;
 }
 
 /** content 检测到表单提交后上报的保存候选（明文仅在扩展进程内存流转，S-1/S-4） */
@@ -183,6 +217,9 @@ export type RuntimeMessage =
   | PageSuggestionsMessage
   | PasskeyAvailableMessage
   | PasskeyOptionsMessage
+  | PasskeyPendingMessage
+  | PasskeySelectMessage
+  | PasskeyResultMessage
   | SaveCandidateMessage
   | PendingSaveMessage
   | SaveDecisionMessage;
@@ -234,6 +271,7 @@ export type MessageResponse =
   | FillItemResponse
   | PageSuggestionsResponse
   | PasskeyResponse
+  | PasskeyPendingResponse
   | { ok: boolean }
   | null;
 

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>选择通行密钥 · Vaultix</title>
+    <link rel="stylesheet" href="shared.css" />
+  </head>
+  <body class="popup">
+    <div class="popup-shell">
+      <header class="popup-header">
+        <span class="brand-text">
+          <strong>选择通行密钥</strong>
+          <small>此站点有多个可用凭据</small>
+        </span>
+      </header>
+
+      <div class="context-row">
+        <span>正在登录</span>
+        <span id="site-host" class="context-host"></span>
+      </div>
+
+      <main id="candidates" class="results" aria-live="polite"></main>
+
+      <footer class="popup-footer">
+        <span>只显示名称与用户名</span>
+        <span>私钥不离开密码库</span>
+      </footer>
+    </div>
+    <script type="module" src="passkey-select.js"></script>
+  </body>
+</html>

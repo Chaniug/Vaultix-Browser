@@ -6,6 +6,16 @@
  * 真实的用户名 / 密码 / 即时验证码只在这一处取出，UI 层不持有明文。
  */
 import { searchAcrossBackends } from '../core/merger.js';
+import {
+  PASSKEY_SELECTION_TTL_MS,
+  candidateViews,
+  createPendingSelection,
+  isPendingSelection,
+  isSelectionExpired,
+  selectedCandidate,
+  type PasskeyCandidate,
+  type PendingPasskeySelection,
+} from '../core/passkey-selection.js';
 import { buildFillPlan, resolveTotpCode, type FillField } from '../core/fill.js';
 import {
   fieldsForAction,
@@ -44,6 +54,7 @@ import {
   type FillItemResponse,
   type PageSuggestionsMessage,
   type PageSuggestionsResponse,
+  type PasskeyResponse,
   type SaveCheckResponse,
   type StatusResponse,
   type TwoFactorOption,
@@ -93,6 +104,8 @@ const LOCK_SESSION_KEY = 'lockSession';
 const LOCK_PERSIST_INTERVAL_MS = 30_000;
 const IN_PAGE_SCRIPT_FILE = 'content/content.js';
 const PASSKEY_SCRIPT_FILE = 'content/passkeys.js';
+const PASSKEY_SELECT_HTML = 'ui/passkey-select.html';
+const PASSKEY_SELECTION_PREFIX = 'passkeySelection:';
 /**
  * 按站点注册的两段脚本：
  *  - 内容脚本（隔离世界）负责填充浮层与消息中继；
@@ -691,10 +704,135 @@ function isPasskeyOptionsValid(
   }
 }
 
+// ---------- 多凭据选择：暂存 / 开窗 / 回传 ----------
+
+function selectionKey(requestId: string): string | null {
+  if (!/^[A-Za-z0-9_-]{8,128}$/.test(requestId)) return null;
+  return `${PASSKEY_SELECTION_PREFIX}${requestId}`;
+}
+
+async function readPendingSelection(requestId: string): Promise<PendingPasskeySelection | null> {
+  const key = selectionKey(requestId);
+  if (key === null) return null;
+  const stored = await chrome.storage.session.get(key);
+  const value = stored[key];
+  return isPendingSelection(value) ? value : null;
+}
+
+async function writePendingSelection(pending: PendingPasskeySelection): Promise<void> {
+  const key = selectionKey(pending.requestId);
+  if (key === null) return;
+  await chrome.storage.session.set({ [key]: pending });
+}
+
+async function clearPendingSelection(requestId: string): Promise<void> {
+  const key = selectionKey(requestId);
+  if (key === null) return;
+  await chrome.storage.session.remove(key);
+}
+
+/** 过期或用户直接关窗：作废请求并给页面一个明确的失败，不让它一直等 */
+async function expirePendingSelection(pending: PendingPasskeySelection): Promise<void> {
+  await clearPendingSelection(pending.requestId);
+  await chrome.windows.remove(pending.windowId).catch(() => undefined);
+}
+
+async function deliverPasskeyResult(
+  pending: PendingPasskeySelection,
+  result: PasskeyResponse,
+): Promise<void> {
+  try {
+    await chrome.tabs.sendMessage(pending.tabId, {
+      type: MSG.PASSKEY_RESULT,
+      requestId: pending.requestId,
+      result,
+    });
+  } catch {
+    logWarn('background.passkey.result.failed', { code: toErrorCode(undefined) });
+  }
+}
+
+async function completePasskeySelection(
+  pending: PendingPasskeySelection,
+  candidateId: string | null,
+): Promise<void> {
+  await clearPendingSelection(pending.requestId);
+  await chrome.windows.remove(pending.windowId).catch(() => undefined);
+
+  const candidate = selectedCandidate(pending, candidateId);
+  let result: PasskeyResponse = { ok: false, errorCode: 31 };
+  if (candidate !== null && bitwarden !== null && bitwarden.supportsPasskeys()) {
+    try {
+      const payload = await bitwarden.passkeysGet(pending.options, pending.origin, candidate);
+      const rawCode = payload.errorCode;
+      if (rawCode !== undefined) {
+        const code = typeof rawCode === 'number' ? rawCode : Number(rawCode);
+        result = { ok: false, errorCode: Number.isFinite(code) ? code : 31 };
+      } else {
+        result = { ok: true, credential: payload };
+      }
+    } catch (error) {
+      logWarn('background.passkey.selection.failed', {
+        backend: 'bitwarden',
+        code: toErrorCode(error),
+      });
+    }
+  }
+  await deliverPasskeyResult(pending, result);
+}
+
+async function findPendingByWindow(windowId: number): Promise<PendingPasskeySelection | null> {
+  const stored = await chrome.storage.session.get(null);
+  for (const [key, value] of Object.entries(stored)) {
+    if (!key.startsWith(PASSKEY_SELECTION_PREFIX)) continue;
+    if (isPendingSelection(value) && value.windowId === windowId) return value;
+  }
+  return null;
+}
+
+/** 打开独立选择窗口：候选只带随机 id 与展示字段，私钥与后端标识不进 UI */
+async function openPasskeySelection(input: {
+  readonly requestId: string;
+  readonly tabId: number;
+  readonly origin: string;
+  readonly options: Record<string, unknown>;
+  readonly candidates: readonly PasskeyCandidate[];
+}): Promise<PasskeyResponse> {
+  const url = chrome.runtime.getURL(
+    `${PASSKEY_SELECT_HTML}?id=${encodeURIComponent(input.requestId)}`,
+  );
+  let windowId: number | undefined;
+  try {
+    const created = await chrome.windows.create({
+      url,
+      type: 'popup',
+      width: 420,
+      height: 540,
+      focused: true,
+    });
+    windowId = created.id;
+  } catch {
+    logWarn('background.passkey.window.failed', { code: toErrorCode(undefined) });
+  }
+  if (windowId === undefined) return { ok: false, errorCode: 31 };
+
+  const pending = createPendingSelection({ ...input, windowId }, () => crypto.randomUUID());
+  await writePendingSelection(pending);
+  // service worker 回收后 timer 可能丢失；UI 请求与回传时都会重新检查 expiresAt
+  setTimeout(() => {
+    void (async () => {
+      const current = await readPendingSelection(input.requestId);
+      if (current !== null && isSelectionExpired(current)) await expirePendingSelection(current);
+    })();
+  }, PASSKEY_SELECTION_TTL_MS + 1000);
+  return { ok: false, pending: true };
+}
+
 async function handlePasskey(
   kind: 'register' | 'get',
   options: unknown,
   sender: ChromeMessageSender,
+  requestId?: string,
 ): Promise<{
   ok: boolean;
   fallback?: boolean;
@@ -702,7 +840,10 @@ async function handlePasskey(
   errorCode?: number;
 }> {
   // 只接受来自内容脚本（页面）的请求；扩展页面自己发起没有意义
-  if (sender.tab === undefined) return { ok: false, fallback: true };
+  if (sender.tab === undefined || sender.tab.id === undefined) {
+    return { ok: false, fallback: true };
+  }
+  const tabId = sender.tab.id;
   const origin = senderOrigin(sender);
   if (origin === null || !isPasskeyOptionsValid(options, kind))
     return { ok: false, fallback: true };
@@ -713,7 +854,10 @@ async function handlePasskey(
   // 两条路径都只收「来源 + options」，明文私钥不会进入 UI（S-4）。
   interface PasskeyProvider {
     readonly backend: 'keepassxc' | 'bitwarden';
-    readonly invoke: (kind: 'register' | 'get') => Promise<Record<string, unknown>>;
+    readonly invoke: (
+      kind: 'register' | 'get',
+      selected?: PasskeyCandidate,
+    ) => Promise<Record<string, unknown>>;
   }
   let provider: PasskeyProvider | null = null;
   if (keepass !== null && keepass.supportsPasskeys()) {
@@ -727,14 +871,36 @@ async function handlePasskey(
     const bw = bitwarden;
     provider = {
       backend: 'bitwarden',
-      invoke: (k) =>
-        k === 'register' ? bw.passkeysRegister(options, origin) : bw.passkeysGet(options, origin),
+      invoke: (k, selected) =>
+        k === 'register'
+          ? bw.passkeysRegister(options, origin)
+          : bw.passkeysGet(options, origin, selected),
     };
   }
   if (provider === null) return { ok: false, fallback: true };
 
+  let selected: PasskeyCandidate | undefined;
+  if (kind === 'get' && provider.backend === 'bitwarden' && bitwarden !== null) {
+    const candidates = await bitwarden.listPasskeyCandidates(options, origin);
+    if (candidates.length === 0) return { ok: false, errorCode: 31 };
+    if (candidates.length > 1) {
+      const id =
+        typeof requestId === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(requestId)
+          ? requestId
+          : crypto.randomUUID();
+      return openPasskeySelection({
+        requestId: id,
+        tabId,
+        origin,
+        options,
+        candidates,
+      });
+    }
+    selected = candidates[0];
+  }
+
   try {
-    const payload = await provider.invoke(kind);
+    const payload = await provider.invoke(kind, selected);
     const rawCode = payload.errorCode;
     if (rawCode !== undefined) {
       const code = typeof rawCode === 'number' ? rawCode : Number(rawCode);
@@ -820,8 +986,39 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           sendResponse(await handlePasskey('register', raw.options, sender));
           break;
         case MSG.PASSKEY_GET:
-          sendResponse(await handlePasskey('get', raw.options, sender));
+          sendResponse(await handlePasskey('get', raw.options, sender, raw.requestId));
           break;
+        case MSG.PASSKEY_PENDING: {
+          const pending = await readPendingSelection(raw.requestId);
+          if (pending === null || isSelectionExpired(pending)) {
+            if (pending !== null) await expirePendingSelection(pending);
+            sendResponse(null);
+            break;
+          }
+          sendResponse({
+            candidates: candidateViews(pending),
+            origin: pending.origin,
+            expiresAt: pending.expiresAt,
+          });
+          break;
+        }
+        case MSG.PASSKEY_SELECT: {
+          const pending = await readPendingSelection(raw.requestId);
+          if (pending === null || isSelectionExpired(pending)) {
+            if (pending !== null) await expirePendingSelection(pending);
+            sendResponse({ ok: false });
+            break;
+          }
+          // 只接受自己弹出的那个窗口里的点击
+          if (sender.tab?.windowId !== pending.windowId) {
+            sendResponse({ ok: false });
+            break;
+          }
+          // 等签名完成再回执：消息通道保持打开，避免 service worker 在处理中回收
+          await completePasskeySelection(pending, raw.candidateId);
+          sendResponse({ ok: true });
+          break;
+        }
         case MSG.ASSOCIATE: {
           if (!keepass) {
             keepass = createKeePassRpcAdapter({
@@ -886,6 +1083,17 @@ const syncInPage = (): void => {
 chrome.permissions.onAdded.addListener(syncInPage);
 chrome.permissions.onRemoved.addListener(syncInPage);
 void settingsReady.then(syncInPage);
+
+// 用户直接关掉选择窗口 = 取消，必须回传失败，不能让页面一直挂着
+chrome.windows.onRemoved.addListener((windowId) => {
+  void findPendingByWindow(windowId)
+    .then((pending) => {
+      if (pending !== null) void completePasskeySelection(pending, null);
+    })
+    .catch((error: unknown) => {
+      logWarn('background.passkey.window.removed.failed', { code: toErrorCode(error) });
+    });
+});
 
 // ---------- 快捷动作：键盘命令 + 右键菜单 ----------
 /** 每次 service worker 启动重建菜单，保证 id 不重复、标题与代码同步 */

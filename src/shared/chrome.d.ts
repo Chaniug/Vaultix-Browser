@@ -6,6 +6,12 @@
 
 type ChromeMessage = Record<string, unknown>;
 
+type ChromeMessageListener = (
+  message: ChromeMessage,
+  sender: ChromeMessageSender,
+  sendResponse: (response?: unknown) => void,
+) => unknown;
+
 interface ChromeStorageArea {
   get(keys?: string | string[] | null): Promise<ChromeMessage>;
   set(items: ChromeMessage): Promise<void>;
@@ -14,9 +20,14 @@ interface ChromeStorageArea {
 
 interface ChromeTab {
   readonly id?: number;
+  readonly windowId?: number;
   readonly url?: string;
   readonly title?: string;
   readonly active?: boolean;
+}
+
+interface ChromeWindow {
+  readonly id?: number;
 }
 
 interface ChromePort {
@@ -34,17 +45,13 @@ interface ChromePort {
 interface ChromeRuntime {
   readonly id: string;
   readonly lastError?: { readonly message: string };
+  getURL(path: string): string;
   connectNative(application: string): ChromePort;
   sendMessage(message: ChromeMessage): Promise<ChromeMessage>;
   openOptionsPage(): Promise<void>;
   onMessage: {
-    addListener(
-      cb: (
-        message: ChromeMessage,
-        sender: ChromeMessageSender,
-        sendResponse: (response?: unknown) => void,
-      ) => unknown,
-    ): void;
+    addListener(cb: ChromeMessageListener): void;
+    removeListener(cb: ChromeMessageListener): void;
   };
   onInstalled: {
     addListener(cb: (details: ChromeMessage) => void): void;
@@ -96,10 +103,15 @@ interface ChromeTabs {
   sendMessage(tabId: number, message: ChromeMessage): Promise<ChromeMessage>;
 }
 
-/** 只需窗口焦点事件；不读取标签页内容，因此不需要额外权限 */
+/** 窗口焦点事件 + 通行密钥选择窗口；不读取标签页内容，因此不需要额外权限 */
 interface ChromeWindows {
   readonly WINDOW_ID_NONE: number;
+  create(options: ChromeMessage): Promise<ChromeWindow>;
+  remove(windowId: number): Promise<void>;
   onFocusChanged: {
+    addListener(cb: (windowId: number) => void): void;
+  };
+  onRemoved: {
     addListener(cb: (windowId: number) => void): void;
   };
 }
