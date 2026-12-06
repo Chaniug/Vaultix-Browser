@@ -68,6 +68,7 @@ const required = [
   `ui${sep}offscreen.html`,
   `ui${sep}offscreen.js`,
   `ui${sep}shared.css`,
+  `ui${sep}modern.css`,
   `icons${sep}icon-16.png`,
   `icons${sep}icon-32.png`,
   `icons${sep}icon-48.png`,

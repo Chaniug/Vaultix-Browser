@@ -9,6 +9,9 @@
   KeePassXC 通行密钥（主世界中继，密码学由 KeePassXC 完成）。Bitwarden 通行密钥待后续批次，原因见 `08`。
 - **快捷动作已落地**：键盘快捷键（Alt+Shift+I/T/C/S）与右键菜单复用统一填充服务，明文不进入 UI；命令 / 菜单 id 与 manifest 的一致性有单测覆盖（见 `06`）。
 - **Bitwarden 服务完善**（P6）：2FA 方式选择 + token 主动刷新 / 并发去重、保存写回字段保真、默认填充器引导；Bitwarden 通行密钥为实验性（扩展内建 WebAuthn，未经真实服务端验证，见 `05` / `08`）。多凭据认证已加入独立选择窗口，候选只带 opaque id 与展示字段（见 `08` 第 9 节）。
+- **设置体验升级**：STATUS 不再等待 Native Messaging 握手（异步预热 + `STATUS_CHANGED` 刷新）；
+  KeePassXC 断连后按状态重新握手；设置页提供「允许所有站点」与锁定档位（含 1/2 小时、从不、
+  休眠跳变检测）；视觉切到浅色分层 + 分组导航（`ui/modern.css`）。
 - 门禁：G1~G7 均可单独运行且全绿（`npm run gate:g1` … `npm run gate:g7`）。
 - 已确认的硬约束：
   - **许可证**：上游 KeePassXC-Browser 与 bitwarden/clients 均为 GPL-3.0 → 本项目同协议。

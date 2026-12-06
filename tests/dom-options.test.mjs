@@ -1,0 +1,54 @@
+/**
+ * 设置页结构回归：分组导航锚点、锁定档位、全站授权入口与浅色样式表。
+ * 只读 HTML，不执行脚本，避免把 chrome API 带进 jsdom。
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { JSDOM } from 'jsdom';
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const html = await readFile(join(root, 'ui', 'options.html'), 'utf8');
+
+test('分组导航的每个锚点都能找到对应区块', () => {
+  const doc = new JSDOM(html).window.document;
+  const links = [...doc.querySelectorAll('.options-nav a')];
+  assert.ok(links.length >= 6);
+  for (const link of links) {
+    const id = link.getAttribute('href')?.slice(1) ?? '';
+    assert.ok(id.length > 0, '导航链接必须有锚点');
+    assert.ok(doc.getElementById(id) !== null, `缺少区块 #${id}`);
+  }
+});
+
+test('锁定档位含 1 小时 / 2 小时 / 从不，且说明重启仍需解锁', () => {
+  const doc = new JSDOM(html).window.document;
+  for (const id of ['background-lock', 'idle-lock']) {
+    const select = doc.getElementById(id);
+    assert.ok(select, `缺少 ${id}`);
+    const values = [...select.querySelectorAll('option')].map((option) => option.value);
+    assert.ok(values.includes('3600000'));
+    assert.ok(values.includes('7200000'));
+    assert.ok(values.includes('never'));
+  }
+  assert.match(doc.body.textContent, /重启.*仍需重新解锁/);
+});
+
+test('站点范围提供独立的全站授权按钮', () => {
+  const doc = new JSDOM(html).window.document;
+  const button = doc.getElementById('allow-all-sites');
+  assert.ok(button);
+  assert.equal(button.getAttribute('type'), 'button');
+  assert.ok(button.closest('#sites'));
+});
+
+test('设置页加载方案 B 的浅色样式表', () => {
+  const doc = new JSDOM(html).window.document;
+  const links = [...doc.querySelectorAll('link[rel="stylesheet"]')].map((link) =>
+    link.getAttribute('href'),
+  );
+  assert.ok(links.includes('shared.css'));
+  assert.ok(links.includes('modern.css'));
+});
