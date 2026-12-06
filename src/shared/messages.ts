@@ -71,6 +71,8 @@ export interface FillItemMessage {
   readonly copyTotp: boolean;
   /** 用户从「全部条目」显式选中时允许跨站点按 id 取条目；仍需后端能解密 */
   readonly allowAnyUrl?: boolean;
+  /** 登录表单 action，用于后端按 url + submitUrl 匹配 */
+  readonly submitUrl?: string;
 }
 
 export interface FillItemResponse {
@@ -92,6 +94,8 @@ export interface CopyItemMessage {
   readonly kind: 'username' | 'password' | 'totp';
   readonly url: string;
   readonly allowAnyUrl?: boolean;
+  /** 登录表单 action，用于后端按 url + submitUrl 匹配 */
+  readonly submitUrl?: string;
 }
 
 export interface StatusMessage {
@@ -161,6 +165,8 @@ export interface CopyMessage {
 export interface PageSuggestionsMessage {
   readonly type: typeof MSG.PAGE_SUGGESTIONS;
   readonly url: string;
+  /** 登录表单 action；没有表单时由内容脚本给 origin + pathname */
+  readonly submitUrl?: string;
 }
 
 /** 通行密钥可用性探测（页面主世界通过中继询问） */

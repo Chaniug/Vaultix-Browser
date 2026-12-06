@@ -231,7 +231,8 @@ function renderItem(item: Suggestion, vaultMode = false): HTMLElement {
   row.append(head);
 
   const fillAll = async (): Promise<void> => {
-    const result = await fillItem(item, ['username', 'password', 'totp'], item.hasTotp, vaultMode);
+    // 始终尝试带上验证码：KeePassXC 的 TOTP 只能按 uuid 单独取，不能靠候选元数据判断
+    const result = await fillItem(item, ['username', 'password', 'totp'], true, vaultMode);
     if (result?.ok !== true) {
       flashStatus(STRINGS.fillFailed);
       return;

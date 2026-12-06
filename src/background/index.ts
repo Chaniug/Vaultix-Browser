@@ -356,13 +356,17 @@ function writableSources(adapters: readonly BackendAdapter[]): readonly BackendS
     .sort((a, b) => (a === preferred ? -1 : b === preferred ? 1 : 0));
 }
 
-async function searchItems(url: string): Promise<readonly CredentialItem[]> {
+async function searchItems(url: string, submitUrl?: string): Promise<readonly CredentialItem[]> {
   if (isDomainListed(url, settings.blockedDomains ?? [])) return [];
   const adapters = await ensureAdapters();
   return (
     await searchAcrossBackends(
       adapters,
-      { url, defaultMatch: settings.defaultUriMatch ?? 'domain' },
+      {
+        url,
+        ...(submitUrl !== undefined ? { submitUrl } : {}),
+        defaultMatch: settings.defaultUriMatch ?? 'domain',
+      },
       fillPriority(),
     )
   ).items;
@@ -380,9 +384,10 @@ async function findItem(
   urls: readonly string[],
   source: BackendSource,
   id: string,
+  submitUrl?: string,
 ): Promise<CredentialItem | null> {
   for (const url of urls) {
-    const items = await searchItems(url);
+    const items = await searchItems(url, submitUrl);
     const found = items.find((item) => item.source === source && item.id === id);
     if (found !== undefined) return found;
   }
@@ -577,7 +582,7 @@ async function handlePageSuggestions(
   const blocked = urls.some((url) => isDomainListed(url, settings.blockedDomains ?? []));
   let items: readonly CredentialItem[] = [];
   for (const url of urls) {
-    items = await searchItems(url);
+    items = await searchItems(url, raw.submitUrl);
     if (items.length > 0) break;
   }
   const adapters = await ensureAdapters();
@@ -607,7 +612,7 @@ async function handleFillItem(
   const item =
     raw.allowAnyUrl === true
       ? await findAnyItem(source, raw.id)
-      : await findItem(candidateUrls(raw.url, sender), source, raw.id);
+      : await findItem(candidateUrls(raw.url, sender), source, raw.id, raw.submitUrl);
   if (item === null) return { ok: false, code: ERROR_CODES.BACKEND_NOT_READY };
 
   const fresh = await fetchFreshTotp(item, fields.includes('totp'));
@@ -647,7 +652,12 @@ async function handleCopyItem(raw: unknown, sender: ChromeMessageSender): Promis
   const item =
     request.allowAnyUrl === true
       ? await findAnyItem(source, request.id)
-      : await findItem(candidateUrls(request.url, sender), source, request.id);
+      : await findItem(
+          candidateUrls(request.url, sender),
+          source,
+          request.id,
+          typeof request.submitUrl === 'string' ? request.submitUrl : undefined,
+        );
   if (item === null) return { ok: false };
   if (request.kind === 'username') {
     if (item.username.length === 0) return { ok: false };

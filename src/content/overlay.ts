@@ -430,7 +430,8 @@ export function mountOverlay(
     }
     const fields: FillField[] = ['username', 'password'];
     if (state.totp !== null) fields.push('totp');
-    void fill(item, fields, item.hasTotp);
+    // 不依赖 hasTotp：KeePassXC 的 TOTP 需按 uuid 实时取，取了没有就不会复制
+    void fill(item, fields, true);
   }
 
   function renderRow(item: Suggestion, index: number): HTMLElement {

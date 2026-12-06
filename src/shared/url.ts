@@ -31,6 +31,21 @@ export function redactDomain(input: string): string {
   }
 }
 
+/**
+ * 登录表单提交地址：有 action 用绝对化后的 action，否则用 origin + pathname。
+ * KeePassXC-Browser 官方同样把 url 与 submitUrl 一起送给 get-logins。
+ */
+export function submitUrlFor(pageUrl: string, formAction?: string): string | undefined {
+  try {
+    const base = new URL(pageUrl);
+    const action = formAction?.trim() ?? '';
+    if (action.length > 0) return new URL(action, base).href;
+    return `${base.origin}${base.pathname}`;
+  } catch {
+    return undefined;
+  }
+}
+
 /** S-3：所有发往后端的地址必须经此函数校验 */
 export function assertHttpsOrLoopback(
   raw: string,
