@@ -266,7 +266,8 @@ export function mountOverlay(
     state.username = visible.find((field) => field.kind === 'username')?.element ?? null;
     state.password = visible.find((field) => field.kind === 'password')?.element ?? null;
     state.totp = visible.find((field) => field.kind === 'totp')?.element ?? null;
-    const next = state.username ?? state.password;
+    // 纯验证码页（无账号/密码框）用验证码框当锚点，否则图标与面板都挂不上
+    const next = state.username ?? state.password ?? state.totp;
     if (next !== state.focusField) {
       state.focusField = next;
       closePanel(false);
@@ -765,7 +766,7 @@ export function mountOverlay(
       closePanel(true);
       return;
     }
-    openPanel('fill');
+    openPanel(state.username === null && state.password === null ? 'totp' : 'fill');
   });
   totpButton.addEventListener('click', () => {
     const target = pickTotpSource(state.items, state.lastFilled);

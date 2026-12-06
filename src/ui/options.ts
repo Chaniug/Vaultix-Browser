@@ -327,17 +327,19 @@ const PRIVACY_PERMISSION: ChromeMessage = { permissions: ['privacy'] };
 async function renderDefaultManager(): Promise<void> {
   const toggle = byId('default-manager-toggle') as HTMLInputElement;
   const status = byId('default-manager-status');
+  // 关键：未授予的可选权限会让 chrome.privacy 整个命名空间消失，
+  // 所以必须先问权限，再判断 API 是否存在——否则开关会被永久禁用，永远点不动。
+  const granted = await chrome.permissions.contains(PRIVACY_PERMISSION);
+  if (!granted) {
+    toggle.checked = false;
+    toggle.disabled = false;
+    status.textContent = '点击开启后会请求修改浏览器设置的权限（仅 Chrome / Chromium）';
+    return;
+  }
   if (chrome.privacy === undefined) {
     toggle.checked = false;
     toggle.disabled = true;
     status.textContent = '当前浏览器不支持此开关，请按下面步骤手动关闭自带密码填充';
-    return;
-  }
-
-  const granted = await chrome.permissions.contains(PRIVACY_PERMISSION);
-  if (!granted) {
-    toggle.checked = false;
-    status.textContent = '点击开启后会请求修改浏览器设置的权限（仅 Chrome / Chromium）';
     return;
   }
   try {
@@ -361,15 +363,15 @@ async function renderDefaultManager(): Promise<void> {
 async function setDefaultManager(enabled: boolean): Promise<void> {
   const toggle = byId('default-manager-toggle') as HTMLInputElement;
   const status = byId('default-manager-status');
-  if (chrome.privacy === undefined) {
-    toggle.checked = false;
-    status.textContent = '当前浏览器不支持此开关';
-    return;
-  }
   try {
     if (enabled && !(await chrome.permissions.request(PRIVACY_PERMISSION))) {
       toggle.checked = false;
       status.textContent = '未获得授权，浏览器设置未改动';
+      return;
+    }
+    if (chrome.privacy === undefined) {
+      toggle.checked = false;
+      status.textContent = '当前浏览器不支持此开关';
       return;
     }
     // value=false 即关闭浏览器自带密码保存，让本扩展接管

@@ -16,6 +16,8 @@ import {
 const REQUEST_EVENT = 'vaultix-passkeys-request';
 const RESPONSE_EVENT = 'vaultix-passkeys-response';
 const AVAILABILITY_TIMEOUT_MS = 800;
+/** 可用性为 false 时不要永久缓存：KeePassXC 常在页面加载后才握手完成 */
+const AVAILABILITY_RETRY_MS = 2000;
 const REQUEST_TIMEOUT_MS = 120_000;
 
 interface RelayCredential {
@@ -114,6 +116,7 @@ export function installPasskeyProvider(
 
   const pending = new Map<string, PendingRequest>();
   let availableCache: boolean | null = null;
+  let availableAt = 0;
 
   function nextId(): string {
     if (typeof win.crypto.randomUUID === 'function') return win.crypto.randomUUID();
@@ -183,8 +186,18 @@ export function installPasskeyProvider(
   }
 
   function isAvailable(): Promise<boolean> {
-    if (availableCache !== null) return Promise.resolve(availableCache);
-    availabilityPromise ??= detectAvailability();
+    if (availableCache === true) return Promise.resolve(true);
+    if (availableCache === false && Date.now() - availableAt < AVAILABILITY_RETRY_MS) {
+      return Promise.resolve(false);
+    }
+    availabilityPromise ??= detectAvailability()
+      .then((value) => {
+        availableAt = Date.now();
+        return value;
+      })
+      .finally(() => {
+        availabilityPromise = null;
+      });
     return availabilityPromise;
   }
 
@@ -283,9 +296,9 @@ export function installPasskeyProvider(
     options: CredentialRequestOptions | undefined,
   ): Promise<Credential | null> {
     if (options?.publicKey === undefined) return credentials.get(options);
-    if (options.mediation === 'conditional') return credentials.get(options);
     if (options.mediation === 'silent') return null;
     const serialized = serializeCredentialRequestOptions(options.publicKey);
+    // conditional（通行密钥自动填充）同样交给 KeePassXC：否则 Chrome 会直接弹 Windows 平台验证器
     if (serialized === null || !(await isAvailable())) return credentials.get(options);
 
     const reply = await ask(
@@ -338,7 +351,7 @@ export function installPasskeyProvider(
     });
     Object.defineProperty(pk, 'isConditionalMediationAvailable', {
       configurable: true,
-      value: () => Promise.resolve(false),
+      value: () => isAvailable(),
     });
   }
 }

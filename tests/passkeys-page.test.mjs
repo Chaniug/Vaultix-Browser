@@ -3,7 +3,7 @@
  * 重点验证三件事：
  *  1) 接管后能把 KeePassXC 的响应还原成浏览器认识的凭据对象（含两套 base64）；
  *  2) 提供方不可用时无缝回退到原生 navigator.credentials；
- *  3) conditional / silent mediation 不拦截，绝不弄坏站点原生通行密钥。
+ *  3) silent mediation 不拦截；conditional 交给 KeePassXC（否则 Chrome 直接弹系统验证器）。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -134,21 +134,43 @@ test('提供方不可用 → 完全交回原生实现', async () => {
   );
 });
 
-test('conditional / silent mediation 不拦截', async () => {
-  const { win, seen } = setup((request) =>
-    request.action === 'available' ? { available: true } : undefined,
-  );
+test('conditional 交给 KeePassXC，silent 不拦截', async () => {
+  const { win, seen } = setup((request) => {
+    if (request.action === 'available') return { available: true };
+    return { credential: { id: 'cred', response: {} } };
+  });
   const conditional = await win.navigator.credentials.get({
     publicKey: { challenge: challenge() },
     mediation: 'conditional',
   });
-  assert.equal(conditional, 'original-get');
+  assert.notEqual(conditional, 'original-get');
   const silent = await win.navigator.credentials.get({
     publicKey: { challenge: challenge() },
     mediation: 'silent',
   });
   assert.equal(silent, null);
-  assert.deepEqual(seen, []);
+  assert.deepEqual(
+    seen.map((request) => request.action),
+    ['available', 'get'],
+  );
+});
+
+test('可用性为 false 时不永久缓存：KeePassXC 稍后握手完成即可接管', async () => {
+  let probeAvailable = false;
+  const { win, seen } = setup((request) => {
+    if (request.action === 'available') {
+      const available = probeAvailable;
+      probeAvailable = true;
+      return { available };
+    }
+    return { credential: { id: 'cred', response: {} } };
+  });
+  const before = await win.navigator.credentials.get({ publicKey: { challenge: challenge() } });
+  assert.equal(before, 'original-get');
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  const after = await win.navigator.credentials.get({ publicKey: { challenge: challenge() } });
+  assert.notEqual(after, 'original-get');
+  assert.equal(seen.filter((request) => request.action === 'available').length, 2);
 });
 
 test('KeePassXC 返回错误码 → 抛出对应的 DOMException', async () => {

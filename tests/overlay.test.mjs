@@ -328,6 +328,31 @@ test('复制密码只报条目，不经过填充', async () => {
   assert.equal(calls.fill.length, 0);
 });
 
+test('纯验证码页：没有账号/密码框时仍给出验证码按钮', async () => {
+  document.getElementById('username')?.remove();
+  document.getElementById('password')?.remove();
+  const totp = document.createElement('input');
+  totp.type = 'text';
+  totp.autocomplete = 'one-time-code';
+  document.getElementById('login').append(totp);
+  suggestions = {
+    items: [{ ...KP, hasTotp: true }],
+    ambiguous: false,
+    autoFillOnLoad: false,
+    anyReady: true,
+  };
+  mount();
+  await tick();
+  focusIn(totp);
+  await tick();
+  const totpButton = root.querySelector('.vx-icon.totp');
+  assert.equal(totpButton.classList.contains('vx-hidden'), false);
+  totpButton.click();
+  await tick();
+  assert.deepEqual(calls.fill[0].fields, ['totp']);
+  assert.equal(calls.fill[0].copyTotp, true);
+});
+
 test('屏蔽域名：给出明确提示且不自动填充', async () => {
   suggestions = {
     items: [KP],

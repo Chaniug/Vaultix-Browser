@@ -81,6 +81,8 @@ class MockNativeTransport {
                 login: 'alice',
                 password: 's3cret',
                 expired: 'false',
+                // 空串：KeePassXC 明确表示没有内联码，必须继续按 uuid 探测
+                totp: '',
               },
               {
                 uuid: 'entry-uuid-2',

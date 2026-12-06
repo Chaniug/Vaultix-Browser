@@ -3,8 +3,11 @@
  *
  * 技术事实：Chrome / Firefox 都没有给扩展提供「把自己设为系统默认密码管理器」的 API。
  * Bitwarden 的做法是引导用户到浏览器设置里关闭内置密码保存，再靠扩展自己的自动填充兜底。
- * chrome.privacy.services.passwordSavingEnabled 在新版 Chrome 已弃用，且申请 privacy 权限
- * 会触发商店严格审核，因此本项目只提供可复制的步骤引导，不申请额外权限。
+ * 本项目在此之上提供真开关：点击时才申请可选的 privacy 权限，然后写
+ * chrome.privacy.services.passwordSavingEnabled（仅 Chrome / Chromium 有效）。
+ *
+ * 注意：未授予的可选权限会让 chrome.privacy 整个命名空间消失，
+ * 任何"先判 API 存在再禁用开关"的写法都会把开关永久锁死。
  */
 export interface FillerStep {
   readonly browser: string;
