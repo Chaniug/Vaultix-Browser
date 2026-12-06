@@ -366,6 +366,12 @@ body.options {
   color: var(--muted);
 }
 
+.default-manager-row {
+  margin-bottom: 14px;
+  border-color: rgb(79 99 216 / 26%);
+  background: rgb(79 99 216 / 6%);
+}
+
 .callout {
   border-color: rgb(79 99 216 / 22%);
   border-radius: 10px;

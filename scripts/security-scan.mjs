@@ -71,6 +71,15 @@ const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'))
 if (Array.isArray(manifest.host_permissions) && manifest.host_permissions.length > 0) {
   violations.push('manifest.json: M-2/M-3 禁止写死 host_permissions');
 }
+const allowedOptionalPermissions = new Set(['privacy']);
+for (const permission of manifest.optional_permissions ?? []) {
+  if (!allowedOptionalPermissions.has(permission)) {
+    violations.push(`manifest.json: 可选权限 ${permission} 不在白名单`);
+  }
+}
+if ((manifest.permissions ?? []).includes('privacy')) {
+  violations.push('manifest.json: privacy 不得安装即申请，只能按需申请（DEC-013）');
+}
 
 const report = {
   gate: 'G4',

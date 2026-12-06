@@ -18,10 +18,17 @@ const allowedPermissions = new Set([
   'clipboardWrite',
   'notifications',
   'offscreen',
+  'privacy',
 ]);
 for (const permission of manifest.permissions ?? []) {
   if (!allowedPermissions.has(permission)) {
     violations.push(`权限 ${permission} 不在白名单`);
+  }
+  if (permission === 'privacy') violations.push('privacy 只能作为可选权限按需申请（DEC-013）');
+}
+for (const permission of manifest.optional_permissions ?? []) {
+  if (!allowedPermissions.has(permission)) {
+    violations.push(`可选权限 ${permission} 不在白名单`);
   }
 }
 if (Array.isArray(manifest.host_permissions) && manifest.host_permissions.length > 0) {

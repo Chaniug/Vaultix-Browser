@@ -136,6 +136,20 @@ interface ChromeCommands {
   };
 }
 
+interface ChromeSettingDetails {
+  readonly value: boolean;
+  readonly levelOfControl: string;
+}
+
+interface ChromePrivacy {
+  readonly services: {
+    readonly passwordSavingEnabled: {
+      get(options: ChromeMessage): Promise<ChromeSettingDetails>;
+      set(options: ChromeMessage): Promise<void>;
+    };
+  };
+}
+
 interface ChromeOffscreen {
   createDocument(options: {
     readonly url: string;
@@ -153,6 +167,8 @@ interface ChromeAction {
 interface ChromeApi {
   readonly action: ChromeAction;
   readonly offscreen: ChromeOffscreen;
+  /** Firefox 等浏览器没有该 API；运行时必须判空 */
+  readonly privacy?: ChromePrivacy;
   readonly runtime: ChromeRuntime;
   readonly storage: {
     readonly session: ChromeStorageArea;

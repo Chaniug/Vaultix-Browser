@@ -17,11 +17,11 @@ export const DEFAULT_FILLER_STEPS: readonly FillerStep[] = [
   {
     browser: 'Chrome / Edge',
     steps: [
-      '打开浏览器设置 → 自动填充和密码 → 密码管理器',
-      '关闭「提供保存密码」和「自动填充密码」',
+      '打开浏览器密码管理器设置（地址栏输入下方地址）',
+      '关闭「提供保存密码和通行密钥」和「自动登录」',
       '回到本站，用 Vaultix 的图标或快捷键填充',
     ],
-    settingsUrl: 'chrome://settings/passwords',
+    settingsUrl: 'chrome://password-manager/settings',
   },
   {
     browser: 'Firefox',
@@ -37,4 +37,25 @@ export const DEFAULT_FILLER_STEPS: readonly FillerStep[] = [
 /** 只有用户未主动关闭提示、且尚未记录「已设置」时才展示引导 */
 export function shouldShowDefaultFillerHint(dismissed: boolean, configured: boolean): boolean {
   return !dismissed && !configured;
+}
+
+/**
+ * 浏览器自带密码管理器是否已让位给 Vaultix。
+ * passwordSavingEnabled = false 表示浏览器不再保存密码，即本扩展可接管（active）。
+ */
+export type DefaultManagerState = 'active' | 'inactive' | 'controlled' | 'unavailable';
+
+export function defaultManagerState(
+  granted: boolean,
+  value: boolean | undefined,
+  levelOfControl: string | undefined,
+): DefaultManagerState {
+  if (!granted || value === undefined) return 'unavailable';
+  if (
+    levelOfControl === 'not_controllable' ||
+    levelOfControl === 'controlled_by_other_extensions'
+  ) {
+    return 'controlled';
+  }
+  return value ? 'inactive' : 'active';
 }

@@ -56,6 +56,7 @@ test('接管浏览器填充的引导常驻，并提供一键打开设置', () =>
   assert.ok(card);
   assert.equal(card.hasAttribute('hidden'), false);
   assert.ok(doc.getElementById('open-password-settings'));
+  assert.ok(doc.getElementById('default-manager-toggle')?.closest('#default-filler-card'));
   assert.equal(doc.getElementById('dismiss-default-filler'), null);
 });
 

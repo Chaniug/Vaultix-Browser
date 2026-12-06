@@ -1,5 +1,5 @@
 /** Options UI：只保存非敏感配置；主密码与派生密钥永不写入 storage.local（S-1）。 */
-import { DEFAULT_FILLER_STEPS } from '../core/default-filler.js';
+import { DEFAULT_FILLER_STEPS, defaultManagerState } from '../core/default-filler.js';
 import { MSG, type StatusResponse } from '../shared/messages.js';
 import { STRINGS } from './strings.js';
 
@@ -71,6 +71,7 @@ async function load(): Promise<void> {
   await renderAssociationStatus();
   await renderSites();
   renderDefaultFiller();
+  await renderDefaultManager();
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -250,6 +251,66 @@ async function associate(): Promise<void> {
 
 let copyTargetUrl = '';
 
+const PRIVACY_PERMISSION: ChromeMessage = { permissions: ['privacy'] };
+
+/** 读取浏览器自带密码管理器状态；只读，不改任何设置 */
+async function renderDefaultManager(): Promise<void> {
+  const toggle = byId('default-manager-toggle') as HTMLInputElement;
+  const status = byId('default-manager-status');
+  if (chrome.privacy === undefined) {
+    toggle.checked = false;
+    toggle.disabled = true;
+    status.textContent = '当前浏览器不支持此开关，请按下面步骤手动关闭自带密码填充';
+    return;
+  }
+
+  const granted = await chrome.permissions.contains(PRIVACY_PERMISSION);
+  if (!granted) {
+    toggle.checked = false;
+    status.textContent = '点击开启后会请求修改浏览器设置的权限（仅 Chrome / Chromium）';
+    return;
+  }
+  try {
+    const detail = await chrome.privacy.services.passwordSavingEnabled.get({});
+    const state = defaultManagerState(true, detail.value, detail.levelOfControl);
+    toggle.checked = state === 'active';
+    toggle.disabled = state === 'controlled';
+    status.textContent =
+      state === 'active'
+        ? '已生效：浏览器自带密码保存已关闭，Vaultix 可接管'
+        : state === 'inactive'
+          ? '未生效：浏览器仍在保存密码，可开启本开关'
+          : '该设置由浏览器策略或其他扩展控制，需手动处理';
+  } catch {
+    toggle.checked = false;
+    status.textContent = '无法读取浏览器设置，请按下面步骤手动处理';
+  }
+}
+
+/** 点开关时才申请 privacy 权限（必须在用户手势内），随后写入浏览器设置 */
+async function setDefaultManager(enabled: boolean): Promise<void> {
+  const toggle = byId('default-manager-toggle') as HTMLInputElement;
+  const status = byId('default-manager-status');
+  if (chrome.privacy === undefined) {
+    toggle.checked = false;
+    status.textContent = '当前浏览器不支持此开关';
+    return;
+  }
+  try {
+    if (enabled && !(await chrome.permissions.request(PRIVACY_PERMISSION))) {
+      toggle.checked = false;
+      status.textContent = '未获得授权，浏览器设置未改动';
+      return;
+    }
+    // value=false 即关闭浏览器自带密码保存，让本扩展接管
+    await chrome.privacy.services.passwordSavingEnabled.set({ value: !enabled });
+    await renderDefaultManager();
+  } catch {
+    toggle.checked = !enabled;
+    status.textContent = '修改失败，请按下面步骤手动处理';
+  }
+}
+
 /**
  * 常驻显示「接管浏览器密码填充」引导。
  * 浏览器没有给扩展设默认的 API，这必须是用户随时可找到的入口，不能被"不再提示"藏掉。
@@ -286,6 +347,11 @@ byId('copy-password-settings').addEventListener('click', () => {
       byId('default-filler-status').textContent = `请手动打开：${copyTargetUrl}`;
     }
   })();
+});
+
+byId('default-manager-toggle').addEventListener('change', (event) => {
+  const checked = (event.target as HTMLInputElement).checked;
+  void setDefaultManager(checked);
 });
 
 byId('open-password-settings').addEventListener('click', () => {

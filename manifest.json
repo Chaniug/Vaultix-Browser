@@ -23,6 +23,7 @@
     "offscreen"
   ],
   "optional_host_permissions": ["https://*/*"],
+  "optional_permissions": ["privacy"],
   "background": {
     "service_worker": "background/service-worker.js",
     "type": "module"
