@@ -83,6 +83,9 @@ function setPrototype<T extends object>(value: T, prototype: object | undefined)
   return value;
 }
 
+/** KeePassXC 明确表示"没有可用凭据"的错误码：登录场景交回浏览器，避免卡死站点 */
+const NO_CREDENTIAL_CODES = new Set([15, 31]);
+
 function errorFor(code: number | undefined): Error {
   switch (code) {
     case 27:
@@ -307,7 +310,13 @@ export function installPasskeyProvider(
       options.signal,
     );
     if (reply === null || reply.fallback === true) return credentials.get(options);
-    if (reply.credential === undefined) throw errorFor(reply.errorCode);
+    if (reply.credential === undefined) {
+      // 登录时 KeePassXC 没有匹配凭据 → 交回浏览器（Windows / 其他验证器仍可用）
+      if (reply.errorCode === undefined || NO_CREDENTIAL_CODES.has(reply.errorCode)) {
+        return credentials.get(options);
+      }
+      throw errorFor(reply.errorCode);
+    }
     return buildAssertion(reply.credential);
   }
 

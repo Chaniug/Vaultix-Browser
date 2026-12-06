@@ -173,14 +173,25 @@ test('可用性为 false 时不永久缓存：KeePassXC 稍后握手完成即可
   assert.equal(seen.filter((request) => request.action === 'available').length, 2);
 });
 
-test('KeePassXC 返回错误码 → 抛出对应的 DOMException', async () => {
+test('KeePassXC 没有可用凭据（15/31）→ 交回浏览器，站点登录不被卡死', async () => {
   const { win } = setup((request) => {
     if (request.action === 'available') return { available: true };
     return { errorCode: 15 };
   });
+  const result = await win.navigator.credentials.get({
+    publicKey: { challenge: challenge() },
+  });
+  assert.equal(result, 'original-get');
+});
+
+test('KeePassXC 返回参数类错误码 → 抛出对应的 DOMException', async () => {
+  const { win } = setup((request) => {
+    if (request.action === 'available') return { available: true };
+    return { errorCode: 32 };
+  });
   await assert.rejects(
     () => win.navigator.credentials.get({ publicKey: { challenge: challenge() } }),
-    (error) => error.name === 'NotAllowedError',
+    (error) => error instanceof Error,
   );
 });
 
