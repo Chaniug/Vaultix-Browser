@@ -350,10 +350,10 @@ async function renderDefaultManager(): Promise<void> {
         ? '已生效：浏览器自带密码保存已关闭，Vaultix 可接管'
         : state === 'inactive'
           ? '未生效：浏览器仍在保存密码，可开启本开关'
-          : '该设置由浏览器策略或其他扩展控制，需手动处理';
-  } catch {
+          : `该设置由浏览器策略或其他扩展控制（levelOfControl=${detail.levelOfControl}），需手动处理`;
+  } catch (error) {
     toggle.checked = false;
-    status.textContent = '无法读取浏览器设置，请按下面步骤手动处理';
+    status.textContent = `无法读取浏览器设置：${String(error)}；请按下面步骤手动处理`;
   }
 }
 
@@ -375,9 +375,9 @@ async function setDefaultManager(enabled: boolean): Promise<void> {
     // value=false 即关闭浏览器自带密码保存，让本扩展接管
     await chrome.privacy.services.passwordSavingEnabled.set({ value: !enabled });
     await renderDefaultManager();
-  } catch {
+  } catch (error) {
     toggle.checked = !enabled;
-    status.textContent = '修改失败，请按下面步骤手动处理';
+    status.textContent = `修改失败：${String(error)}；请按下面步骤手动处理`;
   }
 }
 
