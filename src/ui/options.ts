@@ -330,6 +330,25 @@ let copyTargetUrl = '';
 const PRIVACY_PERMISSION: ChromeMessage = { permissions: ['privacy'] };
 
 /** 读取浏览器自带密码管理器状态；只读，不改任何设置 */
+let defaultManagerWatched = false;
+
+/** 读回真实状态：只有 levelOfControl=controlled_by_this_extension 才算真正接管 */
+async function readPasswordSaving(): Promise<ChromeSettingDetails | null> {
+  if (chrome.privacy === undefined) return null;
+  return chrome.privacy.services.passwordSavingEnabled.get({});
+}
+
+/** 设置被别处改动时自动刷新，避免界面与浏览器实际状态不一致 */
+function watchDefaultManager(): void {
+  if (defaultManagerWatched) return;
+  const onChange = chrome.privacy?.services.passwordSavingEnabled.onChange;
+  if (onChange === undefined) return;
+  defaultManagerWatched = true;
+  onChange.addListener(() => {
+    void renderDefaultManager();
+  });
+}
+
 async function renderDefaultManager(): Promise<void> {
   const toggle = byId('default-manager-toggle') as HTMLInputElement;
   const status = byId('default-manager-status');
@@ -345,20 +364,23 @@ async function renderDefaultManager(): Promise<void> {
   if (chrome.privacy === undefined) {
     toggle.checked = false;
     toggle.disabled = true;
-    status.textContent = '当前浏览器不支持此开关，请按下面步骤手动关闭自带密码填充';
+    status.textContent = '权限已授予，但此页面需要刷新后才能使用该接口：请刷新设置页';
     return;
   }
+  watchDefaultManager();
   try {
-    const detail = await chrome.privacy.services.passwordSavingEnabled.get({});
+    const detail = await readPasswordSaving();
+    if (detail === null) return;
     const state = defaultManagerState(true, detail.value, detail.levelOfControl);
+    const level = `levelOfControl=${detail.levelOfControl}`;
     toggle.checked = state === 'active';
     toggle.disabled = state === 'controlled';
     status.textContent =
       state === 'active'
-        ? '已生效：浏览器自带密码保存已关闭，Vaultix 可接管'
+        ? `已生效：浏览器自带密码保存已关闭，Vaultix 已接管（${level}）`
         : state === 'inactive'
-          ? '未生效：浏览器仍在保存密码，可开启本开关'
-          : `该设置由浏览器策略或其他扩展控制（levelOfControl=${detail.levelOfControl}），需手动处理`;
+          ? `未生效：浏览器仍在保存密码，可开启本开关（${level}）`
+          : `该设置由浏览器策略或其他扩展控制（${level}），需手动处理`;
   } catch (error) {
     toggle.checked = false;
     status.textContent = `无法读取浏览器设置：${String(error)}；请按下面步骤手动处理`;
@@ -370,19 +392,27 @@ async function setDefaultManager(enabled: boolean): Promise<void> {
   const toggle = byId('default-manager-toggle') as HTMLInputElement;
   const status = byId('default-manager-status');
   try {
+    const alreadyGranted = await chrome.permissions.contains(PRIVACY_PERMISSION);
     if (enabled && !(await chrome.permissions.request(PRIVACY_PERMISSION))) {
       toggle.checked = false;
       status.textContent = '未获得授权，浏览器设置未改动';
       return;
     }
     if (chrome.privacy === undefined) {
-      toggle.checked = false;
-      status.textContent = '当前浏览器不支持此开关';
+      toggle.checked = !enabled;
+      status.textContent =
+        alreadyGranted || enabled
+          ? '权限已授予，但此页面需要刷新后才能使用该接口：请刷新设置页再点一次'
+          : '当前浏览器不支持此开关';
       return;
     }
     // value=false 即关闭浏览器自带密码保存，让本扩展接管
     await chrome.privacy.services.passwordSavingEnabled.set({ value: !enabled });
     await renderDefaultManager();
+    const detail = await readPasswordSaving();
+    if (detail !== null && detail.levelOfControl !== 'controlled_by_this_extension') {
+      status.textContent = `已写入，但浏览器未交出控制权（levelOfControl=${detail.levelOfControl}）；浏览器不会显示「由 Vaultix 管理」`;
+    }
   } catch (error) {
     toggle.checked = !enabled;
     status.textContent = `修改失败：${String(error)}；请按下面步骤手动处理`;

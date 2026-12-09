@@ -146,6 +146,10 @@ interface ChromePrivacy {
     readonly passwordSavingEnabled: {
       get(options: ChromeMessage): Promise<ChromeSettingDetails>;
       set(options: ChromeMessage): Promise<void>;
+      /** 设置被本扩展 / 其他扩展 / 策略改动时触发；Edge 与 Chrome 都有 */
+      readonly onChange?: {
+        addListener(callback: (details: ChromeSettingDetails) => void): void;
+      };
     };
   };
 }
