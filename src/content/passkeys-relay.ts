@@ -15,6 +15,38 @@ interface PasskeyReply {
   readonly fallback?: boolean;
   readonly credential?: Record<string, unknown>;
   readonly errorCode?: number;
+  readonly pending?: boolean;
+}
+
+/** 多候选时后台先回 pending，用户选完再经 PASSKEY_RESULT 下发结果 */
+const SELECTION_RESULT_TIMEOUT_MS = 100_000;
+
+function waitForSelectionResult(requestId: string): Promise<PasskeyReply> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (reply: PasskeyReply): void => {
+      if (settled) return;
+      settled = true;
+      chrome.runtime.onMessage.removeListener(onMessage);
+      clearTimeout(timer);
+      resolve(reply);
+    };
+    const onMessage = (message: unknown): void => {
+      if (typeof message !== 'object' || message === null) return;
+      const raw = message as Record<string, unknown>;
+      if (raw.type !== MSG.PASSKEY_RESULT || raw.requestId !== requestId) return;
+      const result = raw.result;
+      if (typeof result !== 'object' || result === null) {
+        finish({ ok: false, errorCode: 31 });
+        return;
+      }
+      finish(result as PasskeyReply);
+    };
+    const timer = setTimeout(() => {
+      finish({ ok: false, errorCode: 31 });
+    }, SELECTION_RESULT_TIMEOUT_MS);
+    chrome.runtime.onMessage.addListener(onMessage);
+  });
 }
 
 async function handle(detail: Record<string, unknown>, id: string, doc: Document): Promise<void> {
@@ -41,10 +73,15 @@ async function handle(detail: Record<string, unknown>, id: string, doc: Document
     const response = (await chrome.runtime.sendMessage({
       type: action === 'register' ? MSG.PASSKEY_REGISTER : MSG.PASSKEY_GET,
       options,
+      requestId: id,
     })) as unknown as PasskeyReply | null;
 
     if (response === null) {
       reply({ fallback: true });
+      return;
+    }
+    if (response.pending === true) {
+      reply({ ...(await waitForSelectionResult(id)) });
       return;
     }
     if (response.ok && response.credential !== undefined) {

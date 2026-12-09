@@ -2,6 +2,7 @@
  * Bitwarden 适配器：登录 → sync → 解密 → 列表/搜索；P4 起支持写回（DEC-010）。
  * 官方云与 Vaultwarden 共用本实现，仅 endpoints 不同（DEC-002 / T-2）。
  */
+import type { PasskeyCandidate } from '../../core/passkey-selection.js';
 import type {
   BackendAdapter,
   BackendCapabilities,
@@ -31,10 +32,16 @@ import type { BitwardenConfig, Cipher, TokenResponse } from './types.js';
 import {
   registerCredential,
   createAssertion,
+  rpIdMatchesOrigin,
   type RegistrationResult,
   type WebAuthnCredential,
 } from './webauthn.js';
-import { credentialsFromCipher, encryptCredential } from './passkeys.js';
+import {
+  credentialsFromCipher,
+  decryptCredential,
+  encryptCredential,
+  type EncryptedFido2Fields,
+} from './passkeys.js';
 
 const CAPABILITIES: BackendCapabilities = {
   search: true,
@@ -317,6 +324,62 @@ export class BitwardenAdapter implements BackendAdapter {
   }
 
   /**
+   * 认证前的候选枚举：只返回展示元数据 + 后端内部标识，私钥不离开适配器。
+   * rpId 必须能由可信 origin 派生，避免跨站索取别的站点凭据列表。
+   */
+  async listPasskeyCandidates(
+    publicKey: Record<string, unknown>,
+    origin: string,
+  ): Promise<readonly PasskeyCandidate[]> {
+    try {
+      const rpId =
+        typeof publicKey.rpId === 'string' && publicKey.rpId.length > 0 ? publicKey.rpId : '';
+      if (rpId.length === 0 || !rpIdMatchesOrigin(rpId, origin)) return [];
+      // 站点可用 allowCredentials 缩小范围；被排除的凭据不要展示给用户选
+      const allowed = Array.isArray(publicKey.allowCredentials)
+        ? publicKey.allowCredentials
+            .map((entry) => asRecord(entry)?.id)
+            .filter((id): id is string => typeof id === 'string')
+        : [];
+      const session = await this.ensureFreshToken();
+      const ciphers = await this.getCiphers();
+      const out: PasskeyCandidate[] = [];
+      for (const cipher of ciphers) {
+        if (cipher.deletedAt != null) continue;
+        try {
+          const credentials = await credentialsFromCipher(
+            cipher as unknown as Record<string, unknown>,
+            session.symmetricKey,
+          );
+          if (credentials.length === 0) continue;
+          const name = await decryptText(cipher.name, session.symmetricKey);
+          const username = await decryptText(cipher.login?.username, session.symmetricKey);
+          for (const stored of credentials) {
+            if (stored.rpId !== rpId) continue;
+            if (allowed.length > 0 && !allowed.includes(stored.id)) continue;
+            out.push({
+              cipherId: cipher.id,
+              credentialId: stored.id,
+              name: name.length > 0 ? name : `通行密钥 · ${stored.userName || rpId}`,
+              username: username.length > 0 ? username : stored.userName,
+              rpId: stored.rpId,
+            });
+          }
+        } catch {
+          // 单条解密失败跳过，不影响其他候选（T-1）
+        }
+      }
+      return out;
+    } catch (error) {
+      logWarn('bitwarden.passkey.candidates.failed', {
+        backend: 'bitwarden',
+        code: toErrorCode(error),
+      });
+      return [];
+    }
+  }
+
+  /**
    * 注册：生成 P-256 密钥对，构造 attestation 响应，并把加密凭据写回一条新的 Cipher。
    * 与官方差异：官方绑定到用户选择的已有登录项；这里因无选择 UI，新建独立条目，见 docs/08。
    */
@@ -364,10 +427,12 @@ export class BitwardenAdapter implements BackendAdapter {
 
   /**
    * 认证：按 rpId 找凭据，用加密存储的私钥签出断言，并把 counter 写回（抗重放）。
+   * selected 来自用户在扩展选择窗口里的决定；未指定时保持旧的单候选直通行为。
    */
   async passkeysGet(
     publicKey: Record<string, unknown>,
     origin: string,
+    selected?: PasskeyCandidate,
   ): Promise<Record<string, unknown>> {
     try {
       const session = await this.ensureFreshToken();
@@ -375,16 +440,22 @@ export class BitwardenAdapter implements BackendAdapter {
         typeof publicKey.rpId === 'string' && publicKey.rpId.length > 0
           ? publicKey.rpId
           : undefined;
-      if (rpId === undefined) return { errorCode: 31 };
+      if (rpId === undefined || !rpIdMatchesOrigin(rpId, origin)) return { errorCode: 31 };
 
       const ciphers = await this.getCiphers();
       for (const cipher of ciphers) {
+        if (cipher.deletedAt != null) continue;
         const credentials = await credentialsFromCipher(
           cipher as unknown as Record<string, unknown>,
           session.symmetricKey,
         );
         for (const stored of credentials) {
           if (stored.rpId !== rpId) continue;
+          if (selected !== undefined) {
+            if (selected.cipherId !== cipher.id || selected.credentialId !== stored.id) {
+              continue;
+            }
+          }
           const assertion = await createAssertion(stored, publicKey, origin);
           // counter 递增后写回；失败不影响本次断言，但下次可能是旧 counter（服务端一般会拒绝）
           await this.persistCounter(cipher.id, stored, assertion.nextCounter, session);
@@ -412,8 +483,23 @@ export class BitwardenAdapter implements BackendAdapter {
     const login = asRecord(original.login) ?? {};
     const list: unknown[] = [...asArray(login.fido2Credentials)];
     const updated = await encryptCredential({ ...stored, counter }, session.symmetricKey);
-    // 按 credentialId 找到对应项：解密每条太重，这里按数量替换第一个（单凭据场景）
-    if (list.length > 0) list[0] = updated;
+    // 按 credentialId 定位：同一 Cipher 可能存多条通行密钥，不能固定替换第 0 条
+    let index = -1;
+    for (let i = 0; i < list.length; i += 1) {
+      try {
+        const decoded = await decryptCredential(
+          list[i] as EncryptedFido2Fields,
+          session.symmetricKey,
+        );
+        if (decoded.id === stored.id) {
+          index = i;
+          break;
+        }
+      } catch {
+        // 损坏项跳过，继续找目标凭据
+      }
+    }
+    if (index >= 0) list[index] = updated;
     else list.push(updated);
     const body = {
       ...original,

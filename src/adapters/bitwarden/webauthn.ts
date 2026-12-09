@@ -92,7 +92,7 @@ function uint32be(value: number): Uint8Array {
 }
 
 /** rpId 必须能由 origin 派生（eTLD+1 的简化：rpId 是 origin.hostname 或其父域） */
-function rpIdMatchesOrigin(rpId: string, origin: string): boolean {
+export function rpIdMatchesOrigin(rpId: string, origin: string): boolean {
   if (rpId.length === 0) return false;
   try {
     const host = new URL(origin).hostname.toLowerCase();

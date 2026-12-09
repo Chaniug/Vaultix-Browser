@@ -61,6 +61,8 @@ const required = [
   `content${sep}passkeys.js`,
   `ui${sep}popup.html`,
   `ui${sep}popup.js`,
+  `ui${sep}passkey-select.html`,
+  `ui${sep}passkey-select.js`,
   `ui${sep}options.html`,
   `ui${sep}options.js`,
   `ui${sep}offscreen.html`,

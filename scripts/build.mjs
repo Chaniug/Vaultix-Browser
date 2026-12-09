@@ -17,6 +17,7 @@ const entries = [
   { in: 'src/content/index.ts', out: 'content/content.js', format: 'iife' },
   { in: 'src/content/passkeys-page.ts', out: 'content/passkeys.js', format: 'iife' },
   { in: 'src/ui/popup.ts', out: 'ui/popup.js', format: 'esm' },
+  { in: 'src/ui/passkey-select.ts', out: 'ui/passkey-select.js', format: 'esm' },
   { in: 'src/ui/options.ts', out: 'ui/options.js', format: 'esm' },
   { in: 'src/ui/offscreen.ts', out: 'ui/offscreen.js', format: 'esm' },
 ];
@@ -36,7 +37,7 @@ for (const entry of entries) {
 }
 
 await cp(join(root, 'manifest.json'), join(dist, 'manifest.json'));
-for (const html of ['popup.html', 'options.html', 'offscreen.html']) {
+for (const html of ['popup.html', 'options.html', 'offscreen.html', 'passkey-select.html']) {
   await cp(join(root, 'ui', html), join(dist, 'ui', html));
 }
 await cp(join(root, 'ui', 'shared.css'), join(dist, 'ui', 'shared.css'));
