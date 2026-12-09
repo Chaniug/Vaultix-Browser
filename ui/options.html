@@ -5,22 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Vaultix Browser 设置</title>
     <link rel="stylesheet" href="shared.css" />
+    <link rel="stylesheet" href="modern.css" />
   </head>
   <body class="options">
     <div class="options-page">
       <header class="options-header">
         <span class="brand-mark" aria-hidden="true">
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <rect x="4" y="10" width="16" height="11" rx="2" />
-            <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-            <circle cx="12" cy="15.5" r="1.4" fill="currentColor" stroke="none" />
+          <svg viewBox="0 0 108 108">
+            <g transform="translate(54 57) scale(1.5) translate(-54 -57)">
+              <path d="M37 40 L47.5 40 L55 61 L55 74 L51.5 74 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round" />
+              <path d="M56.5 74 L53 74 L53 61 L60.5 40 L71 40 Z" fill="#5EE3BE" stroke="#5EE3BE" stroke-width="1.5" stroke-linejoin="round" />
+              <path d="M50.8 55 L57.2 55 L54 66 Z" fill="#1B2B63" />
+            </g>
           </svg>
         </span>
         <div class="titles">
@@ -29,9 +25,49 @@
         </div>
       </header>
 
-      <section class="card">
-        <div class="card-head">
-          <span class="badge source-badge bitwarden" aria-hidden="true">BW</span>
+      <div class="options-layout">
+        <aside class="options-nav" aria-label="设置分组">
+          <span class="nav-label">凭证库</span>
+          <a href="#bitwarden">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v9H5zM8 11V7a4 4 0 0 1 8 0v4" /></svg>
+            Bitwarden
+          </a>
+          <a href="#keepassxc">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 3v6M12 15v6M3 12h6M15 12h6" /></svg>
+            KeePassXC
+          </a>
+          <span class="nav-label">填充</span>
+          <a href="#filling">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 11-11M14 4l6 6M9 7l8 8" /></svg>
+            页面内填充
+          </a>
+          <a href="#default-filler-card">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 5-3 8-7 9-4-1-7-4-7-9V6z" /></svg>
+            默认填充器
+          </a>
+          <a href="#sites">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></svg>
+            站点范围
+          </a>
+          <a href="#appearance">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19" /></svg>
+            外观
+          </a>
+          <a href="#sources">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
+            填充来源
+          </a>
+          <span class="nav-label">安全</span>
+          <a href="#security">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+            锁定与保存
+          </a>
+        </aside>
+
+        <main class="options-main">
+          <section class="card" id="bitwarden">
+            <div class="card-head">
+              <span class="badge source-badge bitwarden" aria-hidden="true">BW</span>
           <div>
             <h2>Bitwarden / Vaultwarden</h2>
             <p>两种服务共用一套实现，仅端点不同</p>
@@ -50,33 +86,83 @@
             <input id="email" type="email" autocomplete="username" placeholder="you@example.com" />
           </label>
           <label class="field" style="grid-column: 1 / -1">
-            <span>服务地址 <em>自建时填写</em></span>
-            <input id="server-url" type="url" placeholder="https://vault.example.com" />
+            <span>服务地址 <em>自建时填写，可只填域名</em></span>
+            <input id="server-url" type="text" placeholder="https://vault.example.com" />
+            <small id="server-url-hint" class="hint"></small>
           </label>
+        </div>
+        <div class="card-body" style="padding-top: 0">
+          <div class="grid-2">
+            <label class="field" id="bw-password-row">
+              <span>主密码 <em>仅内存态，不保存</em></span>
+              <input
+                id="bw-master-password"
+                type="password"
+                autocomplete="current-password"
+                placeholder="输入密码库主密码"
+              />
+            </label>
+            <label class="field" id="bw-two-factor-row" hidden>
+              <span>两步验证码</span>
+              <input
+                id="bw-two-factor"
+                type="text"
+                autocomplete="one-time-code"
+                inputmode="numeric"
+                placeholder="输入验证码"
+              />
+            </label>
+            <label class="field" id="bw-provider-row" hidden>
+              <span>两步验证方式</span>
+              <select id="bw-two-factor-provider"></select>
+            </label>
+            <label class="switch-row" id="bw-remember-row" hidden>
+              <input id="bw-two-factor-remember" type="checkbox" />
+              <span>在这台设备上记住验证（30 天）</span>
+            </label>
+          </div>
+          <div class="inline-row">
+            <button id="bw-login" class="primary-btn" type="button">登录并解锁凭证库</button>
+            <button id="sync-now" class="ghost-btn" type="button">立即同步</button>
+            <button id="forget-login" class="ghost-btn" type="button">清除已保存的登录</button>
+            <span id="bw-login-status" class="hint"></span>
+            <span id="sync-status" class="hint"></span>
+          </div>
+          <p class="hint">
+            登录顺序：先填邮箱与主密码并登录；服务端要求两步验证时，再选择方式并填验证码。主密码只在内存里用于解锁，不写入磁盘。
+            登录即完成解锁；会话会按「锁定与保存」里的策略（后台 / 空闲 / 休眠）自动上锁，被锁后需要重新输入主密码。
+          </p>
         </div>
       </section>
 
-      <section class="card">
-        <div class="card-head">
-          <span class="badge source-badge keepassxc" aria-hidden="true">KP</span>
-          <div>
+          <section class="card" id="keepassxc">
+            <div class="card-head">
+              <span class="badge source-badge keepassxc" aria-hidden="true">KP</span>
+            <div>
             <h2>KeePassXC</h2>
             <p>通过 Native Messaging 连接本地密码库</p>
           </div>
         </div>
         <div class="card-body">
           <div class="inline-row">
-            <button id="associate" class="ghost-btn" type="button">配对 KeePassXC</button>
             <span id="association-status" class="hint"></span>
+          </div>
+          <div class="inline-row">
+            <button id="associate" class="ghost-btn" type="button">配对 KeePassXC</button>
+            <button id="reconnect-keepass" class="ghost-btn" type="button" hidden>
+              重新连接
+            </button>
           </div>
           <p class="hint">需先安装 keepassxc-proxy，并在 KeePassXC 设置中允许本扩展连接。</p>
         </div>
       </section>
 
-      <section class="card">
-        <div class="card-head">
-          <span class="badge source-badge keepassxc" aria-hidden="true">填充</span>
-          <div>
+          <section class="card" id="filling">
+            <div class="card-head">
+              <span class="badge source-badge keepassxc" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="m4 20 11-11M14 4l6 6M9 7l8 8" /></svg>
+              </span>
+            <div>
             <h2>页面内填充</h2>
             <p>输入框内的填充图标、候选列表与保存提示</p>
           </div>
@@ -91,65 +177,190 @@
               >
             </span>
           </label>
+          <label class="field">
+            <span>默认 URL 匹配规则 <em>条目自带规则时以条目为准</em></span>
+            <select id="default-uri-match">
+              <option value="domain">基础域名（推荐）</option>
+              <option value="host">精确主机</option>
+              <option value="exact">完整 URL</option>
+              <option value="startsWith">开头匹配</option>
+              <option value="regex">正则</option>
+              <option value="never">从不匹配</option>
+            </select>
+          </label>
           <p class="hint">
-            页面内填充按站点开启：在目标网站点开扩展面板，点「本站启用页面内填充」并授权。Vaultix
-            不申请全站访问权限。
+            通行密钥只在已授权站点注入，且必须在页面加载前装好；首次启用本站后请刷新页面，否则 Chrome 会把请求交给 Windows 自带通行密钥管理器。
+          </p>
+          <p class="hint">
+            页面内填充默认按站点开启：在目标网站点开扩展面板，点「本站启用页面内填充」并授权；
+            也可以在下方一次性允许所有站点。
           </p>
         </div>
       </section>
 
-      <section class="card" id="default-filler-card">
-        <div class="card-head">
-          <span class="badge source-badge bitwarden" aria-hidden="true">默认</span>
+          <section class="card" id="default-filler-card">
+            <div class="card-head">
+              <span class="badge source-badge bitwarden" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 5-3 8-7 9-4-1-7-4-7-9V6z" /></svg>
+              </span>
           <div>
-            <h2>设为默认填充器</h2>
-            <p>让 Vaultix 取代浏览器自带的密码填充</p>
+            <h2>接管浏览器密码填充</h2>
+            <p>浏览器没有提供"设为默认"接口，按下面步骤关闭自带填充即可由 Vaultix 接管</p>
           </div>
         </div>
         <div class="card-body">
+          <label class="switch-row default-manager-row">
+            <input id="default-manager-toggle" type="checkbox" />
+            <span>
+              让 Vaultix 接管浏览器密码填充
+              <small id="default-manager-status">检查中…</small>
+            </span>
+          </label>
           <div id="default-filler-guide"></div>
           <div class="inline-row">
+            <button id="open-password-settings" class="primary-btn" type="button">
+              打开浏览器密码设置
+            </button>
             <button id="copy-password-settings" class="ghost-btn" type="button">
               复制设置地址
             </button>
-            <button id="dismiss-default-filler" class="ghost-btn" type="button">不再提示</button>
             <span id="default-filler-status" class="hint"></span>
           </div>
         </div>
       </section>
 
-      <section class="card">
-        <div class="card-head">
-          <span class="badge source-badge keepassxc" aria-hidden="true">站点</span>
-          <div>
+          <section class="card" id="sites">
+            <div class="card-head">
+              <span class="badge source-badge keepassxc" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" /></svg>
+              </span>
+            <div>
             <h2>已启用的站点</h2>
             <p>页面内填充只对这些站点生效</p>
           </div>
         </div>
         <div class="card-body">
+          <label class="field">
+            <span>屏蔽自动填充的域名 <em>每行一个，支持子域名</em></span>
+            <textarea id="blocked-domains" rows="3" placeholder="example.com"></textarea>
+          </label>
+          <div class="inline-row">
+            <button id="allow-all-sites" class="ghost-btn" type="button">允许所有站点</button>
+            <span id="allow-all-status" class="hint"></span>
+          </div>
           <div id="site-list" class="site-list"></div>
           <p class="hint">
-            撤销后刷新该站点页面即停用。密码库服务端的地址不在此列出，它属于登录所需。
+            「允许所有站点」由你点击后才会申请权限，可随时撤销；精确模式仍可逐条管理。密码库服务端的地址不在此列出，它属于登录所需。
           </p>
         </div>
       </section>
 
-      <section class="card">
-        <div class="card-head">
-          <span class="badge source-badge bitwarden" aria-hidden="true">⏱</span>
-          <div>
+          <section class="card" id="sources">
+            <div class="card-head">
+              <span class="badge source-badge bitwarden" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
+              </span>
+              <div>
+                <h2>填充来源与去重</h2>
+                <p>决定候选里出现哪些库、重复条目怎么合并</p>
+              </div>
+            </div>
+            <div class="card-body grid-2">
+              <label class="field">
+                <span>默认密码库 <em>同站点冲突时优先</em></span>
+                <select id="default-fill-source">
+                  <option value="bitwarden">Bitwarden / Vaultwarden</option>
+                  <option value="keepassxc">KeePassXC</option>
+                </select>
+              </label>
+            </div>
+            <div class="card-body" style="padding-top: 0">
+              <label class="switch-row">
+                <input id="dedupe-duplicates" type="checkbox" />
+                <span>
+                  同一站点同一账号只保留一条
+                  <small>冲突时保留默认密码库的那一条</small>
+                </span>
+              </label>
+              <label class="switch-row">
+                <input id="single-source-only" type="checkbox" />
+                <span>
+                  只显示默认密码库
+                  <small>另一个库完全不参与候选</small>
+                </span>
+              </label>
+              <p class="hint">
+                两项都不勾选时，两个库的条目都会显示，默认库排在前面。去重只影响显示，不改动任何密码库数据。
+              </p>
+            </div>
+          </section>
+
+          <section class="card" id="appearance">
+            <div class="card-head">
+              <span class="badge source-badge bitwarden" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2" /></svg>
+              </span>
+            <div>
+            <h2>外观</h2>
+            <p>主题跟随系统或手动指定</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <label class="field">
+            <span>界面主题</span>
+            <select id="theme">
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+              <option value="system">跟随系统</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>界面密度</span>
+            <select id="density">
+              <option value="comfortable">标准</option>
+              <option value="compact">紧凑</option>
+            </select>
+          </label>
+          <label class="switch-row">
+            <input id="animations" type="checkbox" checked />
+            <span>界面动效 <small>关闭后所有过渡与位移动画停用</small></span>
+          </label>
+        </div>
+      </section>
+
+          <section class="card" id="security">
+            <div class="card-head">
+              <span class="badge source-badge bitwarden" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+              </span>
+            <div>
             <h2>安全与保存策略</h2>
             <p>解锁状态与默认写回目标</p>
           </div>
         </div>
         <div class="card-body grid-2">
           <label class="field">
-            <span>后台锁定 <em>分钟</em></span>
-            <input id="background-lock" type="number" min="1" value="5" />
+            <span>解锁时长 <em>多久无操作后自动上锁</em></span>
+            <select id="vault-timeout">
+              <option value="0">立即（窗口失焦即锁）</option>
+              <option value="1">1 分钟</option>
+              <option value="5">5 分钟</option>
+              <option value="15">15 分钟</option>
+              <option value="30">30 分钟</option>
+              <option value="60">1 小时</option>
+              <option value="240">4 小时</option>
+              <option value="480">8 小时</option>
+              <option value="onRestart">关闭浏览器时</option>
+              <option value="onSleep">电脑休眠 / 锁屏时</option>
+              <option value="never">从不</option>
+            </select>
           </label>
           <label class="field">
-            <span>空闲锁定 <em>分钟</em></span>
-            <input id="idle-lock" type="number" min="1" value="15" />
+            <span>超时动作</span>
+            <select id="vault-timeout-action">
+              <option value="lock">锁定（保留记住的登录）</option>
+              <option value="logout">退出登录（清除记住的登录）</option>
+            </select>
           </label>
           <label class="field" style="grid-column: 1 / -1">
             <span>默认保存目标</span>
@@ -160,6 +371,10 @@
           </label>
         </div>
         <div class="card-body" style="padding-top: 0">
+          <label class="field">
+            <span>不提示保存的域名 <em>每行一个，例如内部后台</em></span>
+            <textarea id="excluded-save-domains" rows="3" placeholder="intranet.example.com"></textarea>
+          </label>
           <div class="callout">
             <svg
               viewBox="0 0 24 24"
@@ -173,11 +388,13 @@
               <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
             </svg>
             <span
-              >主密码、派生密钥与明文凭证永不落盘。会话态只存于浏览器内存，关闭浏览器即失效；新凭证在用户确认后写回你已有的密码库。</span
+              >「从不」只关闭计时自动锁定：浏览器重启、扩展重载或 service worker 回收后仍需重新解锁。主密码、派生密钥与明文凭证永不落盘。</span
             >
           </div>
         </div>
-      </section>
+          </section>
+        </main>
+      </div>
 
       <div class="page-actions">
         <button id="save" class="primary-btn" type="button">保存设置</button>

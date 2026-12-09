@@ -5,23 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Vaultix Browser</title>
     <link rel="stylesheet" href="shared.css" />
+    <link rel="stylesheet" href="modern.css" />
   </head>
   <body class="popup">
     <div class="popup-shell">
       <header class="popup-header">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <rect x="4" y="10" width="16" height="11" rx="2" />
-              <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-              <circle cx="12" cy="15.5" r="1.4" fill="currentColor" stroke="none" />
+            <svg viewBox="0 0 108 108">
+              <g transform="translate(54 57) scale(1.5) translate(-54 -57)">
+                <path d="M37 40 L47.5 40 L55 61 L55 74 L51.5 74 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round" />
+                <path d="M56.5 74 L53 74 L53 61 L60.5 40 L71 40 Z" fill="#5EE3BE" stroke="#5EE3BE" stroke-width="1.5" stroke-linejoin="round" />
+                <path d="M50.8 55 L57.2 55 L54 66 Z" fill="#1B2B63" />
+              </g>
             </svg>
           </span>
           <span class="brand-text">
@@ -59,7 +55,7 @@
         <button id="lock" class="chip-btn" type="button">锁定</button>
       </div>
 
-      <div class="source-switch" role="group" aria-label="默认填充库">
+      <div id="source-switch" class="source-switch" role="group" aria-label="默认填充库">
         <button id="source-keepassxc" class="source-tab" type="button">
           <span class="source-tab-badge kp">KP</span>
           <span>KeePassXC</span>
@@ -69,6 +65,7 @@
           <span>Bitwarden</span>
         </button>
       </div>
+      <p id="source-note" class="hint" hidden></p>
 
       <section id="unlock-panel" class="unlock-panel" hidden>
         <label class="field">
@@ -84,7 +81,7 @@
           <span>两步验证方式</span>
           <select id="two-factor-provider"></select>
         </label>
-        <label class="field">
+        <label class="field" id="two-factor-row" hidden>
           <span>两步验证码 <em>如需要</em></span>
           <input
             id="two-factor"
@@ -123,6 +120,38 @@
           本站启用页面内填充
         </button>
       </div>
+
+      <div class="popup-tabs" role="tablist" aria-label="视图">
+        <button id="tab-site" class="popup-tab active" type="button" role="tab">当前站点</button>
+        <button id="tab-vault" class="popup-tab" type="button" role="tab">全部条目</button>
+        <button id="tab-generator" class="popup-tab" type="button" role="tab">生成器</button>
+      </div>
+
+      <input
+        id="vault-search"
+        class="vault-search"
+        type="search"
+        placeholder="搜索名称或用户名"
+        hidden
+      />
+
+      <section id="generator-panel" class="generator-panel" hidden>
+        <label class="field">
+          <span>长度 <b id="generator-length-value">20</b></span>
+          <input id="generator-length" type="range" min="8" max="64" value="20" />
+        </label>
+        <div class="generator-flags">
+          <label><input id="gen-upper" type="checkbox" checked /> 大写</label>
+          <label><input id="gen-lower" type="checkbox" checked /> 小写</label>
+          <label><input id="gen-digits" type="checkbox" checked /> 数字</label>
+          <label><input id="gen-symbols" type="checkbox" checked /> 符号</label>
+        </div>
+        <output id="generator-output" class="generator-output"></output>
+        <div class="cred-actions">
+          <button id="generator-refresh" class="act primary" type="button">重新生成</button>
+          <button id="generator-copy" class="act" type="button">复制</button>
+        </div>
+      </section>
 
       <main id="results" class="results" aria-live="polite"></main>
 

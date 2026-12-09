@@ -8,6 +8,8 @@ import type { ErrorCode } from './errors.js';
 
 export const MSG = {
   SEARCH: 'vaultix:search',
+  /** 全部条目视图：不经 URL 匹配，列出所有后端的条目 */
+  LIST_ALL: 'vaultix:list-all',
   /** 低层：把已解析好的填充计划交给内容脚本写入输入框（仅 background → content） */
   FILL: 'vaultix:fill',
   /** 统一填充服务：按「来源 + 条目 + 字段」填充（popup / content → background） */
@@ -16,10 +18,20 @@ export const MSG = {
   /** 复制某条目的密码或验证码；UI 只报条目，不持有明文 */
   COPY_ITEM: 'vaultix:copy-item',
   STATUS: 'vaultix:status',
+  /** 设置页保存后让后台重新读取非敏感配置 */
+  RELOAD_SETTINGS: 'vaultix:reload-settings',
+  /** 设置页手动触发 Bitwarden 同步 */
+  SYNC_NOW: 'vaultix:sync-now',
+  /** 后台异步预热完成（KeePassXC 握手 / Bitwarden 会话恢复）后通知 UI 刷新 */
+  STATUS_CHANGED: 'vaultix:status-changed',
   UNLOCK: 'vaultix:unlock',
   LOCK: 'vaultix:lock',
+  /** 清除「记住登录」材料：下次必须完整登录（含 2FA） */
+  FORGET_LOGIN: 'vaultix:forget-login',
   SET_DEFAULT_SOURCE: 'vaultix:set-default-source',
   ASSOCIATE: 'vaultix:associate',
+  /** 用户在设置页手动触发 KeePassXC 重连（强制跳过预热冷却） */
+  RECONNECT_KEEPASS: 'vaultix:reconnect-keepass',
   /** 页面内浮层取当前站点的候选（不含密码） */
   PAGE_SUGGESTIONS: 'vaultix:page-suggestions',
   /** 通行密钥：可用性 / 注册 / 断言（KeePassXC 桌面端或 Bitwarden 扩展内完成密码学） */
@@ -40,6 +52,10 @@ export interface SearchMessage {
   readonly url: string;
 }
 
+export interface ListAllMessage {
+  readonly type: typeof MSG.LIST_ALL;
+}
+
 export interface FillMessage {
   readonly type: typeof MSG.FILL;
   readonly plan: FillPlan;
@@ -55,6 +71,10 @@ export interface FillItemMessage {
   readonly url: string;
   /** 填充的同时把验证码复制到剪贴板（沿用 S-5 的 30 秒自动清空） */
   readonly copyTotp: boolean;
+  /** 用户从「全部条目」显式选中时允许跨站点按 id 取条目；仍需后端能解密 */
+  readonly allowAnyUrl?: boolean;
+  /** 登录表单 action，用于后端按 url + submitUrl 匹配 */
+  readonly submitUrl?: string;
 }
 
 export interface FillItemResponse {
@@ -73,12 +93,27 @@ export interface CopyItemMessage {
   readonly type: typeof MSG.COPY_ITEM;
   readonly source: BackendSource;
   readonly id: string;
-  readonly kind: 'password' | 'totp';
+  readonly kind: 'username' | 'password' | 'totp';
   readonly url: string;
+  readonly allowAnyUrl?: boolean;
+  /** 登录表单 action，用于后端按 url + submitUrl 匹配 */
+  readonly submitUrl?: string;
 }
 
 export interface StatusMessage {
   readonly type: typeof MSG.STATUS;
+}
+
+export interface SyncNowMessage {
+  readonly type: typeof MSG.SYNC_NOW;
+}
+
+export interface ReloadSettingsMessage {
+  readonly type: typeof MSG.RELOAD_SETTINGS;
+}
+
+export interface StatusChangedMessage {
+  readonly type: typeof MSG.STATUS_CHANGED;
 }
 
 export interface UnlockMessage {
@@ -103,10 +138,22 @@ export interface UnlockResponse {
   readonly code?: string;
   /** 需要二次验证时列出可用方式；UI 让用户选择而不是盲试 */
   readonly twoFactorOptions?: readonly TwoFactorOption[];
+  /** 第一步挂起已过期：UI 应回到「输入主密码」那一步 */
+  readonly needPassword?: boolean;
+  /** 还没配置邮箱 / 服务地址：UI 应引导去设置页，而不是误报主密码错误 */
+  readonly needAccount?: boolean;
+  /** 服务器访问权限未授予：只能由用户点击的页面申请，service worker 里申请必被拒 */
+  readonly needPermission?: boolean;
+  /** 协议级排查摘要（HTTP 状态码 + 服务端 error 标识），不含账号 / URL / 条目数据 */
+  readonly detail?: string;
 }
 
 export interface LockMessage {
   readonly type: typeof MSG.LOCK;
+}
+
+export interface ForgetLoginMessage {
+  readonly type: typeof MSG.FORGET_LOGIN;
 }
 
 /** 首页切换默认填充库：选中库优先，另一库兜底。 */
@@ -119,6 +166,10 @@ export interface AssociateMessage {
   readonly type: typeof MSG.ASSOCIATE;
 }
 
+export interface ReconnectKeePassMessage {
+  readonly type: typeof MSG.RECONNECT_KEEPASS;
+}
+
 export interface CopyMessage {
   readonly type: typeof MSG.COPY;
   readonly text: string;
@@ -128,6 +179,8 @@ export interface CopyMessage {
 export interface PageSuggestionsMessage {
   readonly type: typeof MSG.PAGE_SUGGESTIONS;
   readonly url: string;
+  /** 登录表单 action；没有表单时由内容脚本给 origin + pathname */
+  readonly submitUrl?: string;
 }
 
 /** 通行密钥可用性探测（页面主世界通过中继询问） */
@@ -205,14 +258,20 @@ export interface SaveDecisionMessage {
 
 export type RuntimeMessage =
   | SearchMessage
+  | ListAllMessage
   | FillMessage
   | FillItemMessage
   | CopyItemMessage
   | StatusMessage
+  | StatusChangedMessage
+  | SyncNowMessage
+  | ReloadSettingsMessage
   | UnlockMessage
   | LockMessage
+  | ForgetLoginMessage
   | SetDefaultSourceMessage
   | AssociateMessage
+  | ReconnectKeePassMessage
   | CopyMessage
   | PageSuggestionsMessage
   | PasskeyAvailableMessage
@@ -230,6 +289,8 @@ export interface StatusResponse {
   readonly bitwardenReady: boolean;
   readonly bitwardenConfigured: boolean;
   readonly keepassReady: boolean;
+  /** 是否已有配对信息；用来区分「未配对」与「已配对但掉线」 */
+  readonly keepassConfigured: boolean;
   readonly needsAssociation: boolean;
   readonly canWrite: boolean;
   /** 是否有任一后端可取用凭证 */
@@ -238,6 +299,12 @@ export interface StatusResponse {
   readonly defaultFillSource: BackendSource;
   /** 默认保存目标，来自设置页 */
   readonly defaultSaveSource: BackendSource;
+  /** 只显示默认库的条目（另一库不参与候选） */
+  readonly singleSourceOnly: boolean;
+  /** 同一站点 + 同一账号只保留一条（默认库优先） */
+  readonly dedupeDuplicates: boolean;
+  /** 是否已记住登录：重启后只需主密码解锁，免 2FA 与完整登录 */
+  readonly bitwardenRemembered: boolean;
 }
 
 export interface PageSuggestionsResponse extends SearchView {

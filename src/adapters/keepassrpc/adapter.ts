@@ -325,7 +325,8 @@ export class KeePassRpcAdapter implements BackendAdapter {
   ): Promise<CredentialItem> {
     const uuid = typeof entry.uuid === 'string' ? entry.uuid : undefined;
     const id = uuid ?? `${entry.name}|${entry.login}`;
-    let totp = typeof entry.totp === 'string' ? entry.totp : undefined;
+    // 空串表示"没有内联码"，不能当成已有 TOTP：必须再按 uuid 调 get-totp 探测
+    let totp = typeof entry.totp === 'string' && entry.totp.length > 0 ? entry.totp : undefined;
     if (totp === undefined && uuid !== undefined) {
       totp = await this.getTotp(uuid);
     }
@@ -340,7 +341,7 @@ export class KeePassRpcAdapter implements BackendAdapter {
       name: entry.name,
       username: entry.login,
       password: entry.password,
-      ...(totp !== undefined ? { totp } : {}),
+      ...(totp !== undefined && totp.length > 0 ? { totp } : {}),
       ...(expired !== undefined ? { expired } : {}),
       ...(Object.keys(meta).length > 0 ? { meta } : {}),
     };

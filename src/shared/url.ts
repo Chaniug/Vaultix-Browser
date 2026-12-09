@@ -31,6 +31,36 @@ export function redactDomain(input: string): string {
   }
 }
 
+/**
+ * 登录表单提交地址：有 action 用绝对化后的 action，否则用 origin + pathname。
+ * KeePassXC-Browser 官方同样把 url 与 submitUrl 一起送给 get-logins。
+ */
+export function submitUrlFor(pageUrl: string, formAction?: string): string | undefined {
+  try {
+    const base = new URL(pageUrl);
+    const action = formAction?.trim() ?? '';
+    if (action.length > 0) return new URL(action, base).href;
+    return `${base.origin}${base.pathname}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 服务地址规范化：用户常只填域名（bit.example.com），这里补上 https:// 再解析，只返回 origin。
+ * 返回 null 表示无法解析或协议不受支持（自建必须 HTTPS，本机 localhost 例外）。
+ */
+export function normalizeServerUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    return assertHttpsOrLoopback(withScheme, { allowLoopback: true });
+  } catch {
+    return null;
+  }
+}
+
 /** S-3：所有发往后端的地址必须经此函数校验 */
 export function assertHttpsOrLoopback(
   raw: string,

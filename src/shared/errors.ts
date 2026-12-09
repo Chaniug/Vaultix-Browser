@@ -9,6 +9,10 @@ export const ERROR_CODES = {
   PROTOCOL_MISMATCH: 'PROTOCOL_MISMATCH',
   DECRYPT_FAILED: 'DECRYPT_FAILED',
   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
+  /** prelogin 阶段就没连上 / 拿不到 KDF 配置：与密码无关，不能报「密码错误」 */
+  PRELOGIN_FAILED: 'PRELOGIN_FAILED',
+  /** token 端点拒绝了请求，但不是密码问题（例如端点不对、被网关拦截） */
+  TOKEN_REJECTED: 'TOKEN_REJECTED',
   TWO_FACTOR_REQUIRED: 'TWO_FACTOR_REQUIRED',
   /** 服务端要求 Argon2 KDF，当前构建不含 WASM，明确告知而不是伪装成密码错误 */
   UNSUPPORTED_KDF: 'UNSUPPORTED_KDF',
@@ -28,12 +32,15 @@ export interface TwoFactorProviderInfo {
 
 export class VaultixError extends Error {
   readonly code: ErrorCode;
+  /** 面向排查的协议级摘要（HTTP 状态码、服务端 error 标识）；不含 URL / 账号 / 条目数据 */
+  readonly detail: string | undefined;
 
-  constructor(code: ErrorCode, message?: string) {
+  constructor(code: ErrorCode, message?: string, detail?: string) {
     // 消息仅用于开发排查；对外只暴露 code，绝不拼入用户数据
     super(message ?? code);
     this.name = 'VaultixError';
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -44,8 +51,8 @@ export class VaultixError extends Error {
 export class TwoFactorRequiredError extends VaultixError {
   readonly providers: readonly TwoFactorProviderInfo[];
 
-  constructor(providers: readonly TwoFactorProviderInfo[] = []) {
-    super(ERROR_CODES.TWO_FACTOR_REQUIRED);
+  constructor(providers: readonly TwoFactorProviderInfo[] = [], message?: string, detail?: string) {
+    super(ERROR_CODES.TWO_FACTOR_REQUIRED, message, detail);
     this.name = 'TwoFactorRequiredError';
     this.providers = providers;
   }

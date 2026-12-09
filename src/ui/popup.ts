@@ -10,7 +10,9 @@ import {
   type TwoFactorOption,
   type UnlockResponse,
 } from '../shared/messages.js';
+import { generatePassword } from '../core/generator.js';
 import { STRINGS } from './strings.js';
+import { initAppearance } from './theme.js';
 
 function byId(id: string): HTMLElement {
   const element = document.getElementById(id);
@@ -44,12 +46,22 @@ const sourceTabs: Record<BackendSource, HTMLButtonElement> = {
   keepassxc: byId('source-keepassxc') as HTMLButtonElement,
   bitwarden: byId('source-bitwarden') as HTMLButtonElement,
 };
+const viewTabs = {
+  site: byId('tab-site') as HTMLButtonElement,
+  vault: byId('tab-vault') as HTMLButtonElement,
+  generator: byId('tab-generator') as HTMLButtonElement,
+};
+const vaultSearch = byId('vault-search') as HTMLInputElement;
+const generatorPanel = byId('generator-panel');
+const generatorOutput = byId('generator-output') as HTMLOutputElement;
+const generatorLength = byId('generator-length') as HTMLInputElement;
 
 let baseStatus: string = STRINGS.locked;
 let flashTimer: ReturnType<typeof setTimeout> | null = null;
 /** 当前标签页地址；填充与"本站启用"都针对它 */
 let pageUrl = '';
 let siteGranted = false;
+let activeTab: keyof typeof viewTabs = 'site';
 
 function sourceLabel(source: BackendSource): string {
   return source === 'bitwarden' ? 'Bitwarden' : 'KeePassXC';
@@ -57,6 +69,18 @@ function sourceLabel(source: BackendSource): string {
 
 function sourceBadge(source: BackendSource): string {
   return source === 'bitwarden' ? 'BW' : 'KP';
+}
+
+/** 本地生成的站点徽章：不请求远程图标服务，也不泄露条目内容 */
+function siteMonogram(item: Suggestion): string {
+  const text = item.name.length > 0 ? item.name : item.username;
+  return text.trim().charAt(0).toUpperCase() || '?';
+}
+
+function badgeTone(text: string): string {
+  let hash = 0;
+  for (const char of text) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return String(hash % 5);
 }
 
 /** 短暂显示操作反馈，随后恢复真实状态文字。 */
@@ -87,6 +111,20 @@ function setState(status: StatusResponse): void {
   for (const source of ['bitwarden', 'keepassxc'] as const) {
     sourceTabs[source].classList.toggle('active', status.defaultFillSource === source);
     sourceTabs[source].setAttribute('aria-pressed', String(status.defaultFillSource === source));
+  }
+
+  // 只显示默认库时把切换器收起来，并说明当前口径；去重开启时也给出提示
+  const sourceNote = byId('source-note');
+  const label = status.defaultFillSource === 'keepassxc' ? 'KeePassXC' : 'Bitwarden';
+  byId('source-switch').hidden = status.singleSourceOnly;
+  if (status.singleSourceOnly) {
+    sourceNote.textContent = `只显示 ${label}（可在设置页「填充来源」里改）`;
+    sourceNote.hidden = false;
+  } else if (status.dedupeDuplicates) {
+    sourceNote.textContent = `同一站点同一账号只保留一条，冲突时保留 ${label}`;
+    sourceNote.hidden = false;
+  } else {
+    sourceNote.hidden = true;
   }
 
   // 只有 Bitwarden 需要登录；已登录或首页选的是 KeePassXC 时都收起登录框
@@ -141,6 +179,7 @@ async function fillItem(
   item: Suggestion,
   fields: readonly FillField[],
   copyTotp: boolean,
+  vaultMode = false,
 ): Promise<FillItemResponse | null> {
   return (await request({
     type: MSG.FILL_ITEM,
@@ -149,6 +188,7 @@ async function fillItem(
     fields,
     url: pageUrl,
     copyTotp,
+    ...(vaultMode ? { allowAnyUrl: true } : {}),
   })) as FillItemResponse | null;
 }
 
@@ -168,7 +208,7 @@ function actionButton(
   return button;
 }
 
-function renderItem(item: Suggestion): HTMLElement {
+function renderItem(item: Suggestion, vaultMode = false): HTMLElement {
   const row = document.createElement('article');
   row.className = 'cred-card';
   row.setAttribute('role', 'button');
@@ -181,6 +221,13 @@ function renderItem(item: Suggestion): HTMLElement {
   badge.className = `source-badge ${item.source}`;
   badge.textContent = sourceBadge(item.source);
   head.append(badge);
+
+  const mark = document.createElement('span');
+  mark.className = 'site-mark';
+  mark.textContent = siteMonogram(item);
+  mark.dataset.tone = badgeTone(item.name);
+  mark.setAttribute('aria-hidden', 'true');
+  head.append(mark);
 
   const meta = document.createElement('div');
   meta.className = 'cred-meta';
@@ -198,7 +245,8 @@ function renderItem(item: Suggestion): HTMLElement {
   row.append(head);
 
   const fillAll = async (): Promise<void> => {
-    const result = await fillItem(item, ['username', 'password', 'totp'], item.hasTotp);
+    // 始终尝试带上验证码：KeePassXC 的 TOTP 只能按 uuid 单独取，不能靠候选元数据判断
+    const result = await fillItem(item, ['username', 'password', 'totp'], true, vaultMode);
     if (result?.ok !== true) {
       flashStatus(STRINGS.fillFailed);
       return;
@@ -213,23 +261,53 @@ function renderItem(item: Suggestion): HTMLElement {
   if (item.hasTotp) {
     actions.append(
       actionButton(STRINGS.fillTotp, async () => {
-        const result = await fillItem(item, ['totp'], true);
+        const result = await fillItem(item, ['totp'], true, vaultMode);
         flashStatus(result?.ok === true ? STRINGS.totpFilled : STRINGS.fillFailed);
+      }),
+    );
+  }
+  const copy = async (kind: 'username' | 'password' | 'totp'): Promise<boolean> => {
+    const result = (await request({
+      type: MSG.COPY_ITEM,
+      source: item.source,
+      id: item.id,
+      kind,
+      url: pageUrl,
+      ...(vaultMode ? { allowAnyUrl: true } : {}),
+    })) as { ok: boolean } | null;
+    return result?.ok === true;
+  };
+  if (item.username.length > 0) {
+    actions.append(
+      actionButton(STRINGS.copyUsername, async () => {
+        flashStatus((await copy('username')) ? STRINGS.usernameCopied : STRINGS.copyFailed);
+      }),
+    );
+  }
+  if (item.hasTotp) {
+    actions.append(
+      actionButton(STRINGS.copyTotp, async () => {
+        flashStatus((await copy('totp')) ? STRINGS.totpCopied : STRINGS.copyFailed);
       }),
     );
   }
   actions.append(
     actionButton(STRINGS.copyPassword, async () => {
-      const result = (await request({
-        type: MSG.COPY_ITEM,
-        source: item.source,
-        id: item.id,
-        kind: 'password',
-        url: pageUrl,
-      })) as { ok: boolean } | null;
-      flashStatus(result?.ok === true ? STRINGS.copied : STRINGS.copyFailed);
+      flashStatus((await copy('password')) ? STRINGS.copied : STRINGS.copyFailed);
     }),
   );
+  if (item.url !== undefined && /^https:\/\//i.test(item.url)) {
+    actions.append(
+      actionButton(STRINGS.openSite, async () => {
+        try {
+          await chrome.tabs.create({ url: item.url });
+          flashStatus(STRINGS.openSiteDone);
+        } catch {
+          flashStatus(STRINGS.openSiteFailed);
+        }
+      }),
+    );
+  }
   row.append(actions);
 
   // 点整行即填充；点行内按钮只触发按钮自身的动作
@@ -325,9 +403,47 @@ async function toggleSiteOptIn(): Promise<void> {
   await refreshSiteOptIn();
 }
 
+function refreshGenerator(): void {
+  byId('generator-length-value').textContent = generatorLength.value;
+  generatorOutput.textContent = generatePassword({
+    length: Number(generatorLength.value),
+    upper: (byId('gen-upper') as HTMLInputElement).checked,
+    lower: (byId('gen-lower') as HTMLInputElement).checked,
+    digits: (byId('gen-digits') as HTMLInputElement).checked,
+    symbols: (byId('gen-symbols') as HTMLInputElement).checked,
+  });
+}
+
+async function renderVault(): Promise<void> {
+  const result = (await request({ type: MSG.LIST_ALL })) as SearchView | null;
+  const query = vaultSearch.value.trim().toLowerCase();
+  const items = (result?.items ?? []).filter(
+    (item) =>
+      item.name.toLowerCase().includes(query) || item.username.toLowerCase().includes(query),
+  );
+  resultsEl.replaceChildren();
+  if (items.length === 0) {
+    resultsEl.append(stateBox(STRINGS.noItems));
+    return;
+  }
+  for (const item of items) resultsEl.append(renderItem(item, true));
+}
+
 async function refresh(): Promise<void> {
   const status = (await request({ type: MSG.STATUS })) as StatusResponse;
   setState(status);
+
+  generatorPanel.hidden = activeTab !== 'generator';
+  vaultSearch.hidden = activeTab !== 'vault';
+  resultsEl.hidden = activeTab === 'generator';
+  for (const [name, button] of Object.entries(viewTabs)) {
+    button.classList.toggle('active', name === activeTab);
+    button.setAttribute('aria-selected', String(name === activeTab));
+  }
+  if (activeTab === 'generator') {
+    refreshGenerator();
+    return;
+  }
 
   if (!status.anyReady) {
     // 两库都不可用。此时 KeePassXC 必然未配对（否则 anyReady 为 true）：
@@ -358,6 +474,11 @@ async function refresh(): Promise<void> {
   }
   void refreshSiteOptIn();
 
+  if (activeTab === 'vault') {
+    await renderVault();
+    return;
+  }
+
   resultsEl.replaceChildren(stateBox(STRINGS.searching, true));
   const result = (await request({
     type: MSG.SEARCH,
@@ -366,10 +487,20 @@ async function refresh(): Promise<void> {
 
   resultsEl.replaceChildren();
   if (result === null) return;
+  if (result.blocked === true) {
+    resultsEl.append(stateBox(STRINGS.blockedSite));
+    return;
+  }
   if (result.ambiguous) {
     const note = document.createElement('div');
     note.className = 'notice';
     note.textContent = STRINGS.ambiguous;
+    resultsEl.append(note);
+  }
+  if (result.deduped !== undefined && result.deduped > 0) {
+    const note = document.createElement('div');
+    note.className = 'notice';
+    note.textContent = `已按设置收起 ${String(result.deduped)} 条重复条目`;
     resultsEl.append(note);
   }
   if (result.items.length === 0) {
@@ -396,10 +527,34 @@ function renderTwoFactorOptions(options: readonly TwoFactorOption[]): void {
   if (visible) otpInput.placeholder = '输入验证码';
 }
 
+/**
+ * 两步登录的第二步标记：主密码已在后台挂起（5 分钟有效），
+ * 这一步只需要验证码——不再要求用户重输主密码。
+ */
+let twoFactorStep = false;
+
+function setUnlockStep(step: 'password' | 'totp'): void {
+  twoFactorStep = step === 'totp';
+  const passwordRow = masterInput.closest('label');
+  if (passwordRow instanceof HTMLElement) passwordRow.hidden = twoFactorStep;
+  byId('two-factor-row').hidden = !twoFactorStep;
+  byId('unlock').textContent = twoFactorStep ? '验证并登录' : '登录并解锁凭证库';
+  if (!twoFactorStep) {
+    providerRow.hidden = true;
+    rememberRow.hidden = true;
+  }
+}
+
 async function unlock(): Promise<void> {
   const password = masterInput.value;
   const otp = otpInput.value;
-  if (password.length === 0) {
+  if (twoFactorStep) {
+    if (otp.length === 0) {
+      flashStatus('请输入验证码');
+      otpInput.focus();
+      return;
+    }
+  } else if (password.length === 0) {
     flashStatus('请输入主密码');
     masterInput.focus();
     return;
@@ -407,34 +562,55 @@ async function unlock(): Promise<void> {
   const provider = providerRow.hidden ? undefined : Number(providerSelect.value);
   const result = (await request({
     type: MSG.UNLOCK,
-    masterPassword: password,
+    // 第二步不重传主密码：后台在第一步已挂起
+    ...(twoFactorStep ? {} : { masterPassword: password }),
     ...(otp.length > 0 ? { twoFactorCode: otp } : {}),
     ...(provider !== undefined && Number.isFinite(provider) ? { twoFactorProvider: provider } : {}),
-    ...(!rememberInput.hidden && rememberInput.checked ? { twoFactorRemember: true } : {}),
+    ...(!rememberRow.hidden && rememberInput.checked ? { twoFactorRemember: true } : {}),
   })) as UnlockResponse;
 
   // 主密码一旦发出即从内存输入域清除；验证码保留，方便用户切换方式后重试
   masterInput.value = '';
   if (!result.ok) {
-    if (result.twoFactorOptions !== undefined && result.twoFactorOptions.length > 0) {
+    if (result.needAccount === true) {
+      flashStatus('请先在设置页填写邮箱与服务地址');
+      return;
+    }
+    if (result.needPermission === true) {
+      flashStatus('请先在设置页登录并授予服务器访问权限');
+      return;
+    }
+    if (result.twoFactorOptions !== undefined) {
       renderTwoFactorOptions(result.twoFactorOptions);
+      setUnlockStep('totp');
       otpInput.focus();
       flashStatus('需要两步验证：选择方式并输入验证码');
       return;
     }
+    if (result.needPassword === true) {
+      setUnlockStep('password');
+      otpInput.value = '';
+      flashStatus('验证已过期，请重新输入主密码');
+      masterInput.focus();
+      return;
+    }
     otpInput.value = '';
-    const message =
-      result.code === 'UNSUPPORTED_KDF'
+    const message = twoFactorStep
+      ? '验证码错误或已过期，请重试'
+      : result.code === 'UNSUPPORTED_KDF'
         ? '服务端要求 Argon2 加密，当前版本暂不支持，请改用 PBKDF2 配置'
-        : result.code === 'INVALID_CREDENTIALS'
-          ? '主密码错误，请重试'
-          : '登录失败，请检查网络与服务地址';
-    flashStatus(message);
+        : result.code === 'PRELOGIN_FAILED'
+          ? '连不上服务器：拿不到 KDF 配置，请检查服务地址与网络'
+          : result.code === 'TOKEN_REJECTED'
+            ? '服务器拒绝了登录请求（不是密码问题），请确认服务地址'
+            : result.code === 'INVALID_CREDENTIALS'
+              ? '主密码错误，请重试'
+              : '登录失败，请检查网络与服务地址';
+    flashStatus(result.detail === undefined ? message : `${message}（${result.detail}）`);
     return;
   }
   otpInput.value = '';
-  providerRow.hidden = true;
-  rememberRow.hidden = true;
+  setUnlockStep('password');
   await refresh();
 }
 
@@ -468,6 +644,35 @@ async function lock(): Promise<void> {
   await refresh();
 }
 
+viewTabs.site.addEventListener('click', () => {
+  activeTab = 'site';
+  void refresh();
+});
+viewTabs.vault.addEventListener('click', () => {
+  activeTab = 'vault';
+  void refresh();
+});
+viewTabs.generator.addEventListener('click', () => {
+  activeTab = 'generator';
+  void refresh();
+});
+vaultSearch.addEventListener('input', () => {
+  void renderVault();
+});
+generatorLength.addEventListener('input', refreshGenerator);
+for (const id of ['gen-upper', 'gen-lower', 'gen-digits', 'gen-symbols']) {
+  byId(id).addEventListener('change', refreshGenerator);
+}
+byId('generator-refresh').addEventListener('click', () => {
+  refreshGenerator();
+  flashStatus('已重新生成');
+});
+byId('generator-copy').addEventListener('click', () => {
+  void send(MSG.COPY, { text: generatorOutput.textContent, ttlMs: 30_000 });
+  flashStatus(STRINGS.copied);
+});
+refreshGenerator();
+
 byId('unlock').addEventListener('click', () => {
   void unlock();
 });
@@ -493,4 +698,10 @@ otpInput.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') void unlock();
 });
 
+// 后台的 KeePassXC 握手是异步的：完成后再刷一次，避免首屏一直显示"未连接"
+chrome.runtime.onMessage.addListener((message) => {
+  if (message.type === MSG.STATUS_CHANGED) void refresh();
+});
+
+void initAppearance();
 void refresh();

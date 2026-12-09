@@ -328,6 +328,77 @@ test('复制密码只报条目，不经过填充', async () => {
   assert.equal(calls.fill.length, 0);
 });
 
+test('纯验证码页：没有账号/密码框时仍给出验证码按钮', async () => {
+  document.getElementById('username')?.remove();
+  document.getElementById('password')?.remove();
+  const totp = document.createElement('input');
+  totp.type = 'text';
+  totp.autocomplete = 'one-time-code';
+  document.getElementById('login').append(totp);
+  suggestions = {
+    items: [{ ...KP, hasTotp: true }],
+    ambiguous: false,
+    autoFillOnLoad: false,
+    anyReady: true,
+  };
+  mount();
+  await tick();
+  focusIn(totp);
+  await tick();
+  const totpButton = root.querySelector('.vx-icon.totp');
+  assert.equal(totpButton.classList.contains('vx-hidden'), false);
+  totpButton.click();
+  await tick();
+  assert.deepEqual(calls.fill[0].fields, ['totp']);
+  assert.equal(calls.fill[0].copyTotp, true);
+});
+
+test('屏蔽域名：给出明确提示且不自动填充', async () => {
+  suggestions = {
+    items: [KP],
+    ambiguous: false,
+    autoFillOnLoad: true,
+    anyReady: true,
+    blocked: true,
+  };
+  mount();
+  await tick();
+  focusIn(document.getElementById('username'));
+  await tick();
+  assert.match(panel().textContent, /屏蔽列表/);
+  assert.equal(calls.fill.length, 0);
+});
+
+test('条目自带的逐项覆盖优先于全局自动填充开关', async () => {
+  suggestions = {
+    items: [{ ...KP, autoFillOnLoad: false }],
+    ambiguous: false,
+    autoFillOnLoad: true,
+    anyReady: true,
+  };
+  mount();
+  await tick();
+  focusIn(document.getElementById('username'));
+  focusIn(document.getElementById('password'));
+  await tick();
+  assert.equal(calls.fill.length, 0);
+});
+
+test('复制用户名只报条目，不经过填充', async () => {
+  mount();
+  await tick();
+  const username = document.getElementById('username');
+  focusIn(username);
+  const copyUser = [...rows()[0].querySelectorAll('.vx-btn.compact')].find(
+    (button) => button.textContent === '复制用户名',
+  );
+  assert.ok(copyUser);
+  copyUser.click();
+  await tick();
+  assert.deepEqual(calls.copy, [{ item: KP, kind: 'username' }]);
+  assert.equal(calls.fill.length, 0);
+});
+
 test('凭证库未连接：图标变灰，聚焦给出连接引导而不是"无匹配"', async () => {
   suggestions = { items: [], ambiguous: false, autoFillOnLoad: false, anyReady: false };
   mount();

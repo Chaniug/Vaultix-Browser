@@ -1,7 +1,7 @@
 export { BitwardenAdapter } from './adapter.js';
 export { BitwardenClient, resolveEndpoints } from './client-api.js';
 export type { BitwardenSessionSnapshot } from './adapter.js';
-export type { BitwardenConfig, BitwardenMode } from './types.js';
+export type { BitwardenConfig, BitwardenMode, BitwardenRemembered } from './types.js';
 
 import { BitwardenAdapter } from './adapter.js';
 import type { BitwardenConfig } from './types.js';

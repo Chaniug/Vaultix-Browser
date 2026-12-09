@@ -81,6 +81,8 @@ class MockNativeTransport {
                 login: 'alice',
                 password: 's3cret',
                 expired: 'false',
+                // 空串：KeePassXC 明确表示没有内联码，必须继续按 uuid 探测
+                totp: '',
               },
               {
                 uuid: 'entry-uuid-2',
@@ -154,6 +156,35 @@ test('握手 → 配对 → get-logins → get-totp 全链路', async () => {
   assert.equal(items[1].expired, true);
   assert.equal(items[0].meta.version, '2.7.10');
   assert.deepEqual(transport.actions, ['associate', 'get-logins', 'get-totp']);
+});
+
+test('Native Messaging 端口断开后再次 initialize 会重新握手并恢复就绪', async () => {
+  const transport = new MockNativeTransport();
+  let handshakes = 0;
+  const send = transport.send.bind(transport);
+  transport.send = async (message) => {
+    if (message.action === 'change-public-keys') handshakes += 1;
+    return send(message);
+  };
+  const adapter = createKeePassRpcAdapter(
+    {
+      clientId: CLIENT_ID,
+      association: { id: 'vaultix-client', key: bytesToBase64(nacl.randomBytes(32)) },
+    },
+    transport,
+  );
+
+  await adapter.initialize();
+  assert.equal(adapter.isReady(), true);
+  assert.equal(handshakes, 1);
+
+  transport.disconnect();
+  assert.equal(adapter.isReady(), false, '断连即视为未就绪，不能继续拿旧会话密钥');
+
+  // 后台的异步预热会在下一次 STATUS 时再次调用 initialize
+  await adapter.initialize();
+  assert.equal(adapter.isReady(), true);
+  assert.equal(handshakes, 2, '重连必须重新握手，不能沿用旧密钥');
 });
 
 test('已配对信息可在新会话中通过 test-associate 恢复', async () => {

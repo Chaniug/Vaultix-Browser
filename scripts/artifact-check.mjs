@@ -18,10 +18,17 @@ const allowedPermissions = new Set([
   'clipboardWrite',
   'notifications',
   'offscreen',
+  'privacy',
 ]);
 for (const permission of manifest.permissions ?? []) {
   if (!allowedPermissions.has(permission)) {
     violations.push(`权限 ${permission} 不在白名单`);
+  }
+  if (permission === 'privacy') violations.push('privacy 只能作为可选权限按需申请（DEC-013）');
+}
+for (const permission of manifest.optional_permissions ?? []) {
+  if (!allowedPermissions.has(permission)) {
+    violations.push(`可选权限 ${permission} 不在白名单`);
   }
 }
 if (Array.isArray(manifest.host_permissions) && manifest.host_permissions.length > 0) {
@@ -68,6 +75,7 @@ const required = [
   `ui${sep}offscreen.html`,
   `ui${sep}offscreen.js`,
   `ui${sep}shared.css`,
+  `ui${sep}modern.css`,
   `icons${sep}icon-16.png`,
   `icons${sep}icon-32.png`,
   `icons${sep}icon-48.png`,

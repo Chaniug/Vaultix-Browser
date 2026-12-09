@@ -99,6 +99,8 @@ export interface SearchQuery {
   readonly submitUrl?: string;
   /** 是否 HTTP Basic Auth 场景 */
   readonly httpAuth?: boolean;
+  /** 用户配置的默认 URI 匹配策略；条目自带 match 时以条目为准 */
+  readonly defaultMatch?: UriMatchType;
 }
 
 /**

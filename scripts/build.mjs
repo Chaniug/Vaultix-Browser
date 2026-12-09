@@ -41,6 +41,7 @@ for (const html of ['popup.html', 'options.html', 'offscreen.html', 'passkey-sel
   await cp(join(root, 'ui', html), join(dist, 'ui', html));
 }
 await cp(join(root, 'ui', 'shared.css'), join(dist, 'ui', 'shared.css'));
+await cp(join(root, 'ui', 'modern.css'), join(dist, 'ui', 'modern.css'));
 await cp(join(root, 'icons'), join(dist, 'icons'), { recursive: true });
 
 console.log(`build ok: ${dist}`);

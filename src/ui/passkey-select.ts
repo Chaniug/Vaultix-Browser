@@ -6,6 +6,7 @@
  */
 import type { PasskeyCandidateView } from '../core/passkey-selection.js';
 import { MSG, type PasskeyPendingResponse } from '../shared/messages.js';
+import { initAppearance } from './theme.js';
 
 function byId(id: string): HTMLElement {
   const element = document.getElementById(id);
@@ -97,4 +98,5 @@ async function init(): Promise<void> {
   candidatesEl.replaceChildren(...rows, cancel);
 }
 
+void initAppearance();
 void init();

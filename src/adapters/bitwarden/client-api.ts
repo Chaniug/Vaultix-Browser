@@ -40,6 +40,13 @@ export interface ClientApiOptions {
   readonly timeoutMs?: number;
   /** 运行时 host 权限申请；测试可注入 */
   readonly requestPermission?: (origin: string) => Promise<boolean>;
+  /**
+   * 稳定的设备标识。官方客户端在登录与每次刷新都复用同一个值；
+   * 每次随机会让服务端不断新建设备，并可能让 refresh_token 绑定失效。
+   */
+  readonly deviceId?: string;
+  /** Bitwarden DeviceType：2=Chrome 扩展，3=Firefox 扩展，5=Edge 扩展 */
+  readonly deviceType?: string;
 }
 
 interface RequestOptions {
@@ -88,6 +95,50 @@ function parseTwoFactorProviders(body: unknown): readonly TwoFactorProviderInfo[
   return out.length > 0 ? out : null;
 }
 
+function pickNumber(...values: readonly unknown[]): number | undefined {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+/**
+ * 解析 prelogin 响应，兼容两种形态：
+ *  - 官方现行：`{ KdfSettings: { KdfType, Iterations, Memory, Parallelism }, Salt }`
+ *  - 旧服务端：`{ kdf, kdfIterations, kdfMemory, kdfParallelism }`
+ * salt 优先用服务端下发的值，没有才退回规范化邮箱（官方同款兜底）。
+ */
+function parsePrelogin(data: Record<string, unknown>, fallbackSalt: string): PreloginResponse {
+  const settings =
+    typeof data.KdfSettings === 'object' && data.KdfSettings !== null
+      ? (data.KdfSettings as Record<string, unknown>)
+      : data;
+  const kdf = pickNumber(settings.KdfType, settings.kdf, data.kdf) ?? 0;
+  const iterations = pickNumber(settings.Iterations, settings.kdfIterations, data.kdfIterations);
+  if (iterations === undefined || iterations <= 0 || iterations > 10_000_000) {
+    throw new VaultixError(ERROR_CODES.PRELOGIN_FAILED);
+  }
+  // Argon2id 需要 WASM 实现，当前轻量构建不包含。明确报 UNSUPPORTED_KDF，
+  // 而不是伪装成密码错误让用户反复重输。
+  if (kdf === 1) throw new VaultixError(ERROR_CODES.UNSUPPORTED_KDF);
+  if (kdf !== 0) throw new VaultixError(ERROR_CODES.PRELOGIN_FAILED);
+  const memory = pickNumber(settings.Memory, settings.kdfMemory, data.kdfMemory);
+  const parallelism = pickNumber(
+    settings.Parallelism,
+    settings.kdfParallelism,
+    data.kdfParallelism,
+  );
+  const saltRaw = data.Salt ?? data.salt;
+  const salt = typeof saltRaw === 'string' && saltRaw.length > 0 ? saltRaw : fallbackSalt;
+  return {
+    kdf,
+    kdfIterations: iterations,
+    ...(memory !== undefined ? { kdfMemory: memory } : {}),
+    ...(parallelism !== undefined ? { kdfParallelism: parallelism } : {}),
+    salt,
+  };
+}
+
 export class BitwardenClient {
   readonly endpoints: BitwardenEndpoints;
 
@@ -100,23 +151,43 @@ export class BitwardenClient {
   }
 
   async prelogin(email: string): Promise<PreloginResponse> {
-    const url = `${this.endpoints.apiBase}/api/accounts/prelogin?email=${encodeURIComponent(email)}`;
-    const data = await this.requestJson<Record<string, unknown>>(url);
-    const kdf = typeof data.kdf === 'number' ? data.kdf : 0;
-    const iterations = data.kdfIterations;
-    if (typeof iterations !== 'number' || iterations <= 0 || iterations > 10_000_000) {
-      throw new VaultixError(ERROR_CODES.PROTOCOL_MISMATCH);
+    const normalized = email.trim().toLowerCase();
+    // 端点按官方优先级依次尝试：现行 → 旧 Identity → 更旧的自建别名
+    const attempts: readonly (() => Promise<Record<string, unknown>>)[] = [
+      () =>
+        this.requestJson<Record<string, unknown>>(
+          `${this.endpoints.identityBase}/accounts/prelogin/password`,
+          { method: 'POST', json: { email: normalized } },
+        ),
+      () =>
+        this.requestJson<Record<string, unknown>>(
+          `${this.endpoints.identityBase}/accounts/prelogin`,
+          { method: 'POST', json: { email: normalized } },
+        ),
+      () =>
+        this.requestJson<Record<string, unknown>>(
+          `${this.endpoints.apiBase}/api/accounts/prelogin?email=${encodeURIComponent(normalized)}`,
+        ),
+    ];
+    let data: Record<string, unknown> | null = null;
+    let lastDetail = 'network';
+    for (const attempt of attempts) {
+      try {
+        data = await attempt();
+        break;
+      } catch (error) {
+        lastDetail =
+          error instanceof VaultixError && error.detail !== undefined ? error.detail : 'network';
+      }
     }
-    // Argon2id 需要 WASM 实现，当前轻量构建不包含。明确报 UNSUPPORTED_KDF，
-    // 而不是伪装成 PROTOCOL_MISMATCH 让用户以为服务端坏了。
-    if (kdf === 1) throw new VaultixError(ERROR_CODES.UNSUPPORTED_KDF);
-    if (kdf !== 0) throw new VaultixError(ERROR_CODES.PROTOCOL_MISMATCH);
-    return {
-      kdf,
-      kdfIterations: iterations,
-      ...(typeof data.kdfMemory === 'number' ? { kdfMemory: data.kdfMemory } : {}),
-      ...(typeof data.kdfParallelism === 'number' ? { kdfParallelism: data.kdfParallelism } : {}),
-    };
+    if (data === null) {
+      throw new VaultixError(
+        ERROR_CODES.PRELOGIN_FAILED,
+        `prelogin failed: ${lastDetail}`,
+        lastDetail,
+      );
+    }
+    return parsePrelogin(data, normalized);
   }
 
   async loginWithApiKey(clientId: string, clientSecret: string): Promise<TokenResponse> {
@@ -210,12 +281,14 @@ export class BitwardenClient {
 
   private deviceFields(): Record<string, string> {
     return {
-      deviceType: '8',
+      // 默认按 Chrome 扩展上报；Edge / Firefox 由调用方传入对应编号
+      deviceType: this.options.deviceType ?? '2',
       deviceName: 'Vaultix Browser',
       deviceIdentifier:
-        typeof globalThis.crypto.randomUUID === 'function'
+        this.options.deviceId ??
+        (typeof globalThis.crypto.randomUUID === 'function'
           ? globalThis.crypto.randomUUID()
-          : '00000000-0000-0000-0000-000000000000',
+          : '00000000-0000-0000-0000-000000000000'),
     };
   }
 
@@ -265,16 +338,19 @@ export class BitwardenClient {
         signal: controller.signal,
       });
       if (!response.ok) {
-        if (options.twoFactorAware && response.status === 400) {
-          // 2FA 响应体必须在这里读：一旦抛出，Response 就被消费掉了。
-          try {
-            const body: unknown = await response.json();
-            const providers = parseTwoFactorProviders(body);
-            if (providers !== null) throw new TwoFactorRequiredError(providers);
-          } catch (error) {
-            if (error instanceof TwoFactorRequiredError) throw error;
-            // 解析失败不当成 2FA：继续走下面的通用错误映射
+        if (options.twoFactorAware) {
+          let body: unknown = null;
+          if (response.status === 400) {
+            // 2FA / 错误体必须在这里读：一旦抛出，Response 就被消费掉了。
+            try {
+              body = await response.json();
+            } catch {
+              body = null;
+            }
           }
+          const providers = parseTwoFactorProviders(body);
+          if (providers !== null) throw new TwoFactorRequiredError(providers);
+          throw this.classifyTokenFailure(response.status, body);
         }
         throw this.mapHttpError(response.status, options.method);
       }
@@ -287,18 +363,46 @@ export class BitwardenClient {
     }
   }
 
+  /**
+   * token 端点失败分类：只有服务端明确说「用户名或密码错误」才算密码错。
+   * 其余（端点不对、网关拦截、参数被拒）一律 TOKEN_REJECTED，避免误导用户重输密码。
+   */
+  private classifyTokenFailure(status: number, body: unknown): VaultixError {
+    const data = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+    const error = typeof data.error === 'string' ? data.error : '';
+    const description = typeof data.error_description === 'string' ? data.error_description : '';
+    const detail = `HTTP ${String(status)}${error.length > 0 ? ` · ${error}` : ''}${
+      description.length > 0 ? ` · ${description.slice(0, 80)}` : ''
+    }`;
+    // 服务端说「需要两步验证」但方式列表没解析出来：仍要让用户走第二步，而不是判成拒绝
+    if (/two.?factor/i.test(description) || /two.?factor/i.test(error)) {
+      return new TwoFactorRequiredError([], `token needs 2FA: ${detail}`, detail);
+    }
+    if (
+      status === 400 &&
+      error === 'invalid_grant' &&
+      /password|username|credential/i.test(description)
+    ) {
+      return new VaultixError(ERROR_CODES.INVALID_CREDENTIALS, detail, detail);
+    }
+    return new VaultixError(ERROR_CODES.TOKEN_REJECTED, `token rejected: ${detail}`, detail);
+  }
+
   private mapHttpError(status: number, method?: string): VaultixError {
+    const detail = `HTTP ${String(status)}`;
     if (status === 401) {
       return new VaultixError(
         method === 'POST' ? ERROR_CODES.INVALID_CREDENTIALS : ERROR_CODES.PERMISSION_DENIED,
+        detail,
+        detail,
       );
     }
     // 400 可能是 2FA、密码错误、字段校验失败。2FA 已在 requestJson 里按响应体识别；
     // 这里不再一律猜成 TWO_FACTOR_REQUIRED——那会让真正的密码错误也提示验证码。
     if (status === 400 && method === 'POST') {
-      return new VaultixError(ERROR_CODES.INVALID_CREDENTIALS);
+      return new VaultixError(ERROR_CODES.INVALID_CREDENTIALS, detail, detail);
     }
-    return new VaultixError(ERROR_CODES.NETWORK_ERROR);
+    return new VaultixError(ERROR_CODES.NETWORK_ERROR, detail, detail);
   }
 
   private async ensurePermission(origin: string): Promise<void> {

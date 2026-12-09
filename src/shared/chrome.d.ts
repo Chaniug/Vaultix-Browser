@@ -99,6 +99,7 @@ interface ChromeScripting {
 }
 
 interface ChromeTabs {
+  create(options: ChromeMessage): Promise<ChromeTab>;
   query(queryInfo: ChromeMessage): Promise<ChromeTab[]>;
   sendMessage(tabId: number, message: ChromeMessage): Promise<ChromeMessage>;
 }
@@ -135,6 +136,24 @@ interface ChromeCommands {
   };
 }
 
+interface ChromeSettingDetails {
+  readonly value: boolean;
+  readonly levelOfControl: string;
+}
+
+interface ChromePrivacy {
+  readonly services: {
+    readonly passwordSavingEnabled: {
+      get(options: ChromeMessage): Promise<ChromeSettingDetails>;
+      set(options: ChromeMessage): Promise<void>;
+      /** 设置被本扩展 / 其他扩展 / 策略改动时触发；Edge 与 Chrome 都有 */
+      readonly onChange?: {
+        addListener(callback: (details: ChromeSettingDetails) => void): void;
+      };
+    };
+  };
+}
+
 interface ChromeOffscreen {
   createDocument(options: {
     readonly url: string;
@@ -152,6 +171,8 @@ interface ChromeAction {
 interface ChromeApi {
   readonly action: ChromeAction;
   readonly offscreen: ChromeOffscreen;
+  /** Firefox 等浏览器没有该 API；运行时必须判空 */
+  readonly privacy?: ChromePrivacy;
   readonly runtime: ChromeRuntime;
   readonly storage: {
     readonly session: ChromeStorageArea;

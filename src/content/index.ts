@@ -14,6 +14,7 @@ import {
 } from '../shared/messages.js';
 import { toErrorCode } from '../shared/errors.js';
 import { logWarn } from '../shared/logger.js';
+import { submitUrlFor } from '../shared/url.js';
 import {
   collectCredentialInputs,
   isFieldRelevantMutation,
@@ -44,6 +45,20 @@ async function send<T>(message: Record<string, unknown>): Promise<T | null> {
 
 function pageUrl(): string {
   return location.href;
+}
+
+/**
+ * 登录表单的 action。官方 KeePassXC-Browser 同时发 url 与 submitUrl，
+ * 否则 GitHub 这类 action 与页面地址不同的站点会匹配不稳定。
+ */
+function formSubmitUrl(): string | undefined {
+  let formAction: string | undefined;
+  for (const form of Array.from(document.querySelectorAll('form'))) {
+    if (form.querySelector('input[type="password"]') === null) continue;
+    formAction = form.getAttribute('action') ?? undefined;
+    break;
+  }
+  return submitUrlFor(pageUrl(), formAction);
 }
 
 /** 只认可见字段：隐藏的诱饵输入框、确认密码框都不填 */
@@ -94,15 +109,28 @@ function boot(): void {
   });
 
   overlay = mountOverlay(document, {
-    search: (url) => send<PageSuggestionsResponse>({ type: MSG.PAGE_SUGGESTIONS, url }),
+    search: (url) =>
+      send<PageSuggestionsResponse>({
+        type: MSG.PAGE_SUGGESTIONS,
+        url,
+        submitUrl: formSubmitUrl(),
+      }),
     fill: (item: ItemRef, fields, copyTotp) =>
-      send<FillItemResponse>({ type: MSG.FILL_ITEM, ...item, fields, url: pageUrl(), copyTotp }),
+      send<FillItemResponse>({
+        type: MSG.FILL_ITEM,
+        ...item,
+        fields,
+        url: pageUrl(),
+        submitUrl: formSubmitUrl(),
+        copyTotp,
+      }),
     copy: async (item: ItemRef, kind) => {
       const response = await send<{ ok: boolean }>({
         type: MSG.COPY_ITEM,
         ...item,
         kind,
         url: pageUrl(),
+        submitUrl: formSubmitUrl(),
       });
       return response?.ok === true;
     },
