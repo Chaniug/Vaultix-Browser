@@ -556,6 +556,10 @@ async function unlock(): Promise<void> {
       flashStatus('请先在设置页填写邮箱与服务地址');
       return;
     }
+    if (result.needPermission === true) {
+      flashStatus('请先在设置页登录并授予服务器访问权限');
+      return;
+    }
     if (result.twoFactorOptions !== undefined && result.twoFactorOptions.length > 0) {
       renderTwoFactorOptions(result.twoFactorOptions);
       setUnlockStep('totp');

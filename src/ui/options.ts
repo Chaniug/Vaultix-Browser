@@ -509,6 +509,35 @@ async function persistAccount(): Promise<boolean> {
 
 let bwTwoFactorStep = false;
 
+/**
+ * 申请服务器访问权限。必须在这里做：`chrome.permissions.request` 需要用户手势，
+ * 后台 service worker 里没有手势，会被 Chrome 直接拒绝——这正是之前登录失败的原因。
+ */
+async function requestServerPermission(): Promise<boolean> {
+  const mode = valueOf('mode') === 'vaultwarden' ? 'vaultwarden' : 'bitwarden.cloud';
+  let origins: string[];
+  if (mode === 'vaultwarden') {
+    const normalized = normalizeServerUrl(valueOf('server-url'));
+    if (normalized === null) {
+      byId('server-url-hint').textContent =
+        '服务地址无效：需要 https:// 开头（本机可用 http://localhost）';
+      return false;
+    }
+    origins = [`${normalized}/*`];
+  } else {
+    origins = [
+      'https://vault.bitwarden.com/*',
+      'https://api.bitwarden.com/*',
+      'https://identity.bitwarden.com/*',
+    ];
+  }
+  try {
+    return await chrome.permissions.request({ origins });
+  } catch {
+    return false;
+  }
+}
+
 function setBitwardenStep(step: 'password' | 'totp'): void {
   bwTwoFactorStep = step === 'totp';
   byId('bw-password-row').hidden = bwTwoFactorStep;
@@ -545,6 +574,10 @@ async function bitwardenLogin(): Promise<void> {
     }
   } else if (password.length === 0) {
     status.textContent = '请输入主密码';
+    return;
+  }
+  if (!(await requestServerPermission())) {
+    status.textContent = '未获得服务器访问权限，无法登录';
     return;
   }
   if (!(await persistAccount())) return;

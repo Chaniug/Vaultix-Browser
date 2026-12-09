@@ -624,6 +624,10 @@ async function handleUnlock(message: {
       return { ok: false, code, twoFactorOptions: twoFactorOptions(error) };
     }
     pendingBitwardenLogin = null;
+    if (code === ERROR_CODES.PERMISSION_DENIED) {
+      // 权限只能由用户点击的页面申请（service worker 没有用户手势），交给 UI 处理
+      return { ok: false, code, needPermission: true };
+    }
     return { ok: false, code };
   }
 }

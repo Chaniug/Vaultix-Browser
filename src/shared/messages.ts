@@ -140,6 +140,8 @@ export interface UnlockResponse {
   readonly needPassword?: boolean;
   /** 还没配置邮箱 / 服务地址：UI 应引导去设置页，而不是误报主密码错误 */
   readonly needAccount?: boolean;
+  /** 服务器访问权限未授予：只能由用户点击的页面申请，service worker 里申请必被拒 */
+  readonly needPermission?: boolean;
 }
 
 export interface LockMessage {
