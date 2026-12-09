@@ -19,10 +19,9 @@
     "nativeMessaging",
     "contextMenus",
     "clipboardWrite",
-    "notifications",
     "offscreen"
   ],
-  "optional_host_permissions": ["https://*/*"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
   "optional_permissions": ["privacy"],
   "background": {
     "service_worker": "background/service-worker.js",
