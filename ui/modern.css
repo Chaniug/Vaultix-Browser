@@ -585,6 +585,17 @@ body.options {
   }
 }
 
+.filler-guide-block.current {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.filler-guide-block.current strong::after {
+  content: ' · 当前浏览器';
+  color: var(--accent);
+  font-weight: 600;
+}
+
 html[data-density='compact'] .cred-card {
   padding: 7px 9px;
 }

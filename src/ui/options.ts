@@ -1,6 +1,12 @@
 /** Options UI：只保存非敏感配置；主密码与派生密钥永不写入 storage.local（S-1）。 */
 import { normalizeDomainRule } from '../core/domain-rules.js';
-import { DEFAULT_FILLER_STEPS, defaultManagerState } from '../core/default-filler.js';
+import {
+  DEFAULT_FILLER_STEPS,
+  defaultManagerState,
+  detectBrowser,
+  passwordSettingsUrl,
+  type BrowserKind,
+} from '../core/default-filler.js';
 import type { UriMatchType } from '../core/types.js';
 import { MSG, type StatusResponse } from '../shared/messages.js';
 import { STRINGS } from './strings.js';
@@ -387,12 +393,30 @@ async function setDefaultManager(enabled: boolean): Promise<void> {
  * 常驻显示「接管浏览器密码填充」引导。
  * 浏览器没有给扩展设默认的 API，这必须是用户随时可找到的入口，不能被"不再提示"藏掉。
  */
+const BROWSER_LABEL: Readonly<Record<BrowserKind, string>> = {
+  chrome: 'Chrome / Chromium',
+  edge: 'Microsoft Edge',
+  firefox: 'Firefox',
+};
+
+/** 当前浏览器：优先 userAgentData.brands，退回 UA */
+function currentBrowser(): BrowserKind {
+  const data = (
+    navigator as unknown as { userAgentData?: { brands?: readonly { brand: string }[] } }
+  ).userAgentData;
+  const brands = data?.brands?.map((item) => item.brand) ?? [];
+  return detectBrowser(navigator.userAgent, brands);
+}
+
 function renderDefaultFiller(): void {
   const container = byId('default-filler-guide');
   container.replaceChildren();
+  const browser = currentBrowser();
+  const currentUrl = passwordSettingsUrl(browser);
   for (const guide of DEFAULT_FILLER_STEPS) {
     const block = document.createElement('div');
     block.className = 'filler-guide-block';
+    if (guide.settingsUrl === currentUrl) block.classList.add('current');
     const title = document.createElement('strong');
     title.textContent = guide.browser;
     block.append(title);
@@ -405,8 +429,9 @@ function renderDefaultFiller(): void {
     block.append(list);
     container.append(block);
   }
-  // 复制按钮用第一个浏览器的设置地址（Chrome / Edge 最常见）
-  copyTargetUrl = DEFAULT_FILLER_STEPS[0]?.settingsUrl ?? '';
+  // 打开 / 复制按钮必须用当前浏览器自己的地址：Edge 不认 chrome://password-manager/settings
+  copyTargetUrl = currentUrl;
+  byId('default-filler-status').textContent = `当前浏览器：${BROWSER_LABEL[browser]}`;
 }
 
 byId('copy-password-settings').addEventListener('click', () => {
