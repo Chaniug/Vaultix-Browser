@@ -559,8 +559,9 @@ function renderBitwardenTwoFactorOptions(options: readonly TwoFactorOption[]): v
       option.hint === undefined ? option.label : `${option.label} · ${option.hint}`;
     select.append(item);
   }
-  byId('bw-provider-row').hidden = false;
-  byId('bw-remember-row').hidden = false;
+  // 方式列表解析不出来时仍进入第二步：用户可手填验证码，只是没有下拉可选
+  byId('bw-provider-row').hidden = options.length === 0;
+  byId('bw-remember-row').hidden = options.length === 0;
 }
 
 async function bitwardenLogin(): Promise<void> {
@@ -604,7 +605,7 @@ async function bitwardenLogin(): Promise<void> {
       status.textContent = '请先填写邮箱与服务地址';
       return;
     }
-    if (result.twoFactorOptions !== undefined && result.twoFactorOptions.length > 0) {
+    if (result.twoFactorOptions !== undefined) {
       renderBitwardenTwoFactorOptions(result.twoFactorOptions);
       setBitwardenStep('totp');
       status.textContent = '需要两步验证：选择方式并输入验证码';
@@ -615,7 +616,7 @@ async function bitwardenLogin(): Promise<void> {
       status.textContent = '验证已过期，请重新输入主密码';
       return;
     }
-    status.textContent = bwTwoFactorStep
+    const base = bwTwoFactorStep
       ? '验证码错误或已过期，请重试'
       : result.code === 'UNSUPPORTED_KDF'
         ? '服务端要求 Argon2 加密，当前版本暂不支持'
@@ -626,6 +627,7 @@ async function bitwardenLogin(): Promise<void> {
             : result.code === 'INVALID_CREDENTIALS'
               ? '主密码错误，请重试'
               : '登录失败，请检查网络与服务地址';
+    status.textContent = result.detail === undefined ? base : `${base}（${result.detail}）`;
     return;
   }
   setBitwardenStep('password');

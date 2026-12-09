@@ -32,12 +32,15 @@ export interface TwoFactorProviderInfo {
 
 export class VaultixError extends Error {
   readonly code: ErrorCode;
+  /** 面向排查的协议级摘要（HTTP 状态码、服务端 error 标识）；不含 URL / 账号 / 条目数据 */
+  readonly detail: string | undefined;
 
-  constructor(code: ErrorCode, message?: string) {
+  constructor(code: ErrorCode, message?: string, detail?: string) {
     // 消息仅用于开发排查；对外只暴露 code，绝不拼入用户数据
     super(message ?? code);
     this.name = 'VaultixError';
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -48,8 +51,8 @@ export class VaultixError extends Error {
 export class TwoFactorRequiredError extends VaultixError {
   readonly providers: readonly TwoFactorProviderInfo[];
 
-  constructor(providers: readonly TwoFactorProviderInfo[] = []) {
-    super(ERROR_CODES.TWO_FACTOR_REQUIRED);
+  constructor(providers: readonly TwoFactorProviderInfo[] = [], message?: string, detail?: string) {
+    super(ERROR_CODES.TWO_FACTOR_REQUIRED, message, detail);
     this.name = 'TwoFactorRequiredError';
     this.providers = providers;
   }

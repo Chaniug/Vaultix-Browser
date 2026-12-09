@@ -142,6 +142,8 @@ export interface UnlockResponse {
   readonly needAccount?: boolean;
   /** 服务器访问权限未授予：只能由用户点击的页面申请，service worker 里申请必被拒 */
   readonly needPermission?: boolean;
+  /** 协议级排查摘要（HTTP 状态码 + 服务端 error 标识），不含账号 / URL / 条目数据 */
+  readonly detail?: string;
 }
 
 export interface LockMessage {

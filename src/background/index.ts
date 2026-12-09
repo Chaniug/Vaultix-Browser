@@ -46,7 +46,12 @@ import {
   type KeePassAssociation,
   type KeePassRpcAdapter,
 } from '../adapters/keepassrpc/index.js';
-import { ERROR_CODES, toErrorCode, TwoFactorRequiredError } from '../shared/errors.js';
+import {
+  ERROR_CODES,
+  toErrorCode,
+  TwoFactorRequiredError,
+  VaultixError,
+} from '../shared/errors.js';
 import { detectBrowser } from '../core/default-filler.js';
 import { logDebug, logWarn } from '../shared/logger.js';
 import { redactDomain } from '../shared/url.js';
@@ -616,19 +621,25 @@ async function handleUnlock(message: {
     return { ok: true };
   } catch (error) {
     const code = toErrorCode(error);
+    const detail = error instanceof VaultixError ? error.detail : undefined;
     logWarn('background.unlock.failed', { backend: 'bitwarden', code });
     // 2FA 需要把可用方式带回 UI，让用户选择 TOTP / 邮件，而不是只提示笼统失败
     if (error instanceof TwoFactorRequiredError) {
       // 记住第一步的密码：第二步只填验证码，不再要求重输主密码
       pendingBitwardenLogin = { email: settings.email, masterPassword, at: Date.now() };
-      return { ok: false, code, twoFactorOptions: twoFactorOptions(error) };
+      return {
+        ok: false,
+        code,
+        twoFactorOptions: twoFactorOptions(error),
+        ...(detail !== undefined ? { detail } : {}),
+      };
     }
     pendingBitwardenLogin = null;
     if (code === ERROR_CODES.PERMISSION_DENIED) {
       // 权限只能由用户点击的页面申请（service worker 没有用户手势），交给 UI 处理
-      return { ok: false, code, needPermission: true };
+      return { ok: false, code, needPermission: true, ...(detail !== undefined ? { detail } : {}) };
     }
-    return { ok: false, code };
+    return { ok: false, code, ...(detail !== undefined ? { detail } : {}) };
   }
 }
 

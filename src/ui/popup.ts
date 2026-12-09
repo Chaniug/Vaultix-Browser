@@ -560,7 +560,7 @@ async function unlock(): Promise<void> {
       flashStatus('请先在设置页登录并授予服务器访问权限');
       return;
     }
-    if (result.twoFactorOptions !== undefined && result.twoFactorOptions.length > 0) {
+    if (result.twoFactorOptions !== undefined) {
       renderTwoFactorOptions(result.twoFactorOptions);
       setUnlockStep('totp');
       otpInput.focus();
@@ -586,7 +586,7 @@ async function unlock(): Promise<void> {
             : result.code === 'INVALID_CREDENTIALS'
               ? '主密码错误，请重试'
               : '登录失败，请检查网络与服务地址';
-    flashStatus(message);
+    flashStatus(result.detail === undefined ? message : `${message}（${result.detail}）`);
     return;
   }
   otpInput.value = '';

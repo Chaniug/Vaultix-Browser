@@ -196,7 +196,11 @@ export class BitwardenAdapter implements BackendAdapter {
               ...(this.config.twoFactorRemember === true ? { remember: true } : {}),
             }
           : undefined;
-      const token = await this.client.loginWithPassword(email, authHash, twoFactor);
+      const token = await this.client.loginWithPassword(
+        email.trim().toLowerCase(),
+        authHash,
+        twoFactor,
+      );
       const sync = await this.client.sync(token.access_token);
       const protectedKey = asNonEmptyString(sync.profile?.key);
       if (protectedKey === undefined) {

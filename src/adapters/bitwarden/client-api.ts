@@ -170,15 +170,23 @@ export class BitwardenClient {
         ),
     ];
     let data: Record<string, unknown> | null = null;
+    let lastDetail = 'network';
     for (const attempt of attempts) {
       try {
         data = await attempt();
         break;
-      } catch {
-        // 试下一个端点
+      } catch (error) {
+        lastDetail =
+          error instanceof VaultixError && error.detail !== undefined ? error.detail : 'network';
       }
     }
-    if (data === null) throw new VaultixError(ERROR_CODES.PRELOGIN_FAILED);
+    if (data === null) {
+      throw new VaultixError(
+        ERROR_CODES.PRELOGIN_FAILED,
+        `prelogin failed: ${lastDetail}`,
+        lastDetail,
+      );
+    }
     return parsePrelogin(data, normalized);
   }
 
@@ -363,31 +371,38 @@ export class BitwardenClient {
     const data = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
     const error = typeof data.error === 'string' ? data.error : '';
     const description = typeof data.error_description === 'string' ? data.error_description : '';
+    const detail = `HTTP ${String(status)}${error.length > 0 ? ` · ${error}` : ''}${
+      description.length > 0 ? ` · ${description.slice(0, 80)}` : ''
+    }`;
+    // 服务端说「需要两步验证」但方式列表没解析出来：仍要让用户走第二步，而不是判成拒绝
+    if (/two.?factor/i.test(description) || /two.?factor/i.test(error)) {
+      return new TwoFactorRequiredError([], `token needs 2FA: ${detail}`, detail);
+    }
     if (
       status === 400 &&
       error === 'invalid_grant' &&
       /password|username|credential/i.test(description)
     ) {
-      return new VaultixError(ERROR_CODES.INVALID_CREDENTIALS);
+      return new VaultixError(ERROR_CODES.INVALID_CREDENTIALS, detail, detail);
     }
-    return new VaultixError(
-      ERROR_CODES.TOKEN_REJECTED,
-      `token rejected: status=${String(status)} error=${error}`,
-    );
+    return new VaultixError(ERROR_CODES.TOKEN_REJECTED, `token rejected: ${detail}`, detail);
   }
 
   private mapHttpError(status: number, method?: string): VaultixError {
+    const detail = `HTTP ${String(status)}`;
     if (status === 401) {
       return new VaultixError(
         method === 'POST' ? ERROR_CODES.INVALID_CREDENTIALS : ERROR_CODES.PERMISSION_DENIED,
+        detail,
+        detail,
       );
     }
     // 400 可能是 2FA、密码错误、字段校验失败。2FA 已在 requestJson 里按响应体识别；
     // 这里不再一律猜成 TWO_FACTOR_REQUIRED——那会让真正的密码错误也提示验证码。
     if (status === 400 && method === 'POST') {
-      return new VaultixError(ERROR_CODES.INVALID_CREDENTIALS);
+      return new VaultixError(ERROR_CODES.INVALID_CREDENTIALS, detail, detail);
     }
-    return new VaultixError(ERROR_CODES.NETWORK_ERROR);
+    return new VaultixError(ERROR_CODES.NETWORK_ERROR, detail, detail);
   }
 
   private async ensurePermission(origin: string): Promise<void> {
