@@ -136,6 +136,10 @@ export interface UnlockResponse {
   readonly code?: string;
   /** 需要二次验证时列出可用方式；UI 让用户选择而不是盲试 */
   readonly twoFactorOptions?: readonly TwoFactorOption[];
+  /** 第一步挂起已过期：UI 应回到「输入主密码」那一步 */
+  readonly needPassword?: boolean;
+  /** 还没配置邮箱 / 服务地址：UI 应引导去设置页，而不是误报主密码错误 */
+  readonly needAccount?: boolean;
 }
 
 export interface LockMessage {

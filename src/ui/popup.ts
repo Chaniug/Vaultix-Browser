@@ -507,10 +507,34 @@ function renderTwoFactorOptions(options: readonly TwoFactorOption[]): void {
   if (visible) otpInput.placeholder = '输入验证码';
 }
 
+/**
+ * 两步登录的第二步标记：主密码已在后台挂起（5 分钟有效），
+ * 这一步只需要验证码——不再要求用户重输主密码。
+ */
+let twoFactorStep = false;
+
+function setUnlockStep(step: 'password' | 'totp'): void {
+  twoFactorStep = step === 'totp';
+  const passwordRow = masterInput.closest('label');
+  if (passwordRow instanceof HTMLElement) passwordRow.hidden = twoFactorStep;
+  byId('two-factor-row').hidden = !twoFactorStep;
+  byId('unlock').textContent = twoFactorStep ? '验证并登录' : '登录并解锁凭证库';
+  if (!twoFactorStep) {
+    providerRow.hidden = true;
+    rememberRow.hidden = true;
+  }
+}
+
 async function unlock(): Promise<void> {
   const password = masterInput.value;
   const otp = otpInput.value;
-  if (password.length === 0) {
+  if (twoFactorStep) {
+    if (otp.length === 0) {
+      flashStatus('请输入验证码');
+      otpInput.focus();
+      return;
+    }
+  } else if (password.length === 0) {
     flashStatus('请输入主密码');
     masterInput.focus();
     return;
@@ -518,24 +542,38 @@ async function unlock(): Promise<void> {
   const provider = providerRow.hidden ? undefined : Number(providerSelect.value);
   const result = (await request({
     type: MSG.UNLOCK,
-    masterPassword: password,
+    // 第二步不重传主密码：后台在第一步已挂起
+    ...(twoFactorStep ? {} : { masterPassword: password }),
     ...(otp.length > 0 ? { twoFactorCode: otp } : {}),
     ...(provider !== undefined && Number.isFinite(provider) ? { twoFactorProvider: provider } : {}),
-    ...(!rememberInput.hidden && rememberInput.checked ? { twoFactorRemember: true } : {}),
+    ...(!rememberRow.hidden && rememberInput.checked ? { twoFactorRemember: true } : {}),
   })) as UnlockResponse;
 
   // 主密码一旦发出即从内存输入域清除；验证码保留，方便用户切换方式后重试
   masterInput.value = '';
   if (!result.ok) {
+    if (result.needAccount === true) {
+      flashStatus('请先在设置页填写邮箱与服务地址');
+      return;
+    }
     if (result.twoFactorOptions !== undefined && result.twoFactorOptions.length > 0) {
       renderTwoFactorOptions(result.twoFactorOptions);
+      setUnlockStep('totp');
       otpInput.focus();
       flashStatus('需要两步验证：选择方式并输入验证码');
       return;
     }
+    if (result.needPassword === true) {
+      setUnlockStep('password');
+      otpInput.value = '';
+      flashStatus('验证已过期，请重新输入主密码');
+      masterInput.focus();
+      return;
+    }
     otpInput.value = '';
-    const message =
-      result.code === 'UNSUPPORTED_KDF'
+    const message = twoFactorStep
+      ? '验证码错误或已过期，请重试'
+      : result.code === 'UNSUPPORTED_KDF'
         ? '服务端要求 Argon2 加密，当前版本暂不支持，请改用 PBKDF2 配置'
         : result.code === 'INVALID_CREDENTIALS'
           ? '主密码错误，请重试'
@@ -544,8 +582,7 @@ async function unlock(): Promise<void> {
     return;
   }
   otpInput.value = '';
-  providerRow.hidden = true;
-  rememberRow.hidden = true;
+  setUnlockStep('password');
   await refresh();
 }
 

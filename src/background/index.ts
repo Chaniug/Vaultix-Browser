@@ -227,6 +227,7 @@ async function evaluateLock(): Promise<void> {
   if (lockManager.tick() === before) return;
   if (before === 'unlocked') {
     bitwarden?.lock();
+    pendingBitwardenLogin = null;
     await chrome.storage.session.remove(['bitwardenSession']);
     logDebug('background.lock.expired', { ok: true });
   }
@@ -519,21 +520,52 @@ function twoFactorOptions(error: TwoFactorRequiredError): readonly TwoFactorOpti
   }));
 }
 
+/**
+ * 两步登录的中间态：第一步（主密码）已通过、等待第二步（2FA 验证码）。
+ * 主密码只在后台内存里留 PENDING_LOGIN_TTL_MS，绝不写入 storage（S-1）。
+ */
+interface PendingBitwardenLogin {
+  readonly email: string;
+  readonly masterPassword: string;
+  readonly at: number;
+}
+let pendingBitwardenLogin: PendingBitwardenLogin | null = null;
+const PENDING_LOGIN_TTL_MS = 5 * 60 * 1000;
+
 async function handleUnlock(message: {
   readonly masterPassword?: string;
   readonly twoFactorCode?: string;
   readonly twoFactorProvider?: number;
   readonly twoFactorRemember?: boolean;
 }): Promise<UnlockResponse> {
-  if (!settings.serverUrl || !settings.email || !message.masterPassword) {
-    return { ok: false, code: ERROR_CODES.INVALID_CREDENTIALS };
+  if (!settings.serverUrl || !settings.email) {
+    // 没配账号时不能报「主密码错误」——那会误导用户反复重输
+    return { ok: false, code: ERROR_CODES.INVALID_CREDENTIALS, needAccount: true };
+  }
+  const provided = message.masterPassword;
+  const resume = provided === undefined || provided.length === 0;
+  let masterPassword = provided;
+  if (resume) {
+    const pending = pendingBitwardenLogin;
+    if (
+      pending === null ||
+      pending.email !== settings.email ||
+      Date.now() - pending.at > PENDING_LOGIN_TTL_MS
+    ) {
+      pendingBitwardenLogin = null;
+      return { ok: false, code: ERROR_CODES.INVALID_CREDENTIALS, needPassword: true };
+    }
+    masterPassword = pending.masterPassword;
+  }
+  if (masterPassword === undefined || masterPassword.length === 0) {
+    return { ok: false, code: ERROR_CODES.INVALID_CREDENTIALS, needPassword: true };
   }
   try {
     bitwarden = createBitwardenAdapter({
       serverUrl: settings.serverUrl,
       mode: settings.mode ?? 'bitwarden.cloud',
       email: settings.email,
-      masterPassword: message.masterPassword,
+      masterPassword,
       ...(message.twoFactorCode !== undefined ? { twoFactorCode: message.twoFactorCode } : {}),
       ...(message.twoFactorProvider !== undefined
         ? { twoFactorProvider: message.twoFactorProvider }
@@ -547,14 +579,18 @@ async function handleUnlock(message: {
     }
     lockManager?.handle('UNLOCK');
     await persistLock(true);
+    pendingBitwardenLogin = null;
     return { ok: true };
   } catch (error) {
     const code = toErrorCode(error);
     logWarn('background.unlock.failed', { backend: 'bitwarden', code });
     // 2FA 需要把可用方式带回 UI，让用户选择 TOTP / 邮件，而不是只提示笼统失败
     if (error instanceof TwoFactorRequiredError) {
+      // 记住第一步的密码：第二步只填验证码，不再要求重输主密码
+      pendingBitwardenLogin = { email: settings.email, masterPassword, at: Date.now() };
       return { ok: false, code, twoFactorOptions: twoFactorOptions(error) };
     }
+    pendingBitwardenLogin = null;
     return { ok: false, code };
   }
 }
@@ -1119,6 +1155,7 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           break;
         case MSG.LOCK:
           bitwarden?.lock();
+          pendingBitwardenLogin = null;
           await chrome.storage.session.remove(['bitwardenSession']);
           lockManager?.handle('LOCK');
           await persistLock(true);

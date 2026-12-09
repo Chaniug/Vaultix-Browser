@@ -18,6 +18,15 @@ test('popup 提供三个视图切换按钮', () => {
   assert.ok(doc.getElementById('generator-panel'));
 });
 
+test('登录分两步：初始只显示主密码，验证码行默认隐藏', () => {
+  const doc = new JSDOM(html).window.document;
+  assert.ok(doc.getElementById('master-password'));
+  const otpRow = doc.getElementById('two-factor-row');
+  assert.ok(otpRow);
+  assert.equal(otpRow.hasAttribute('hidden'), true);
+  assert.equal(doc.getElementById('two-factor-provider-row')?.hasAttribute('hidden'), true);
+});
+
 test('生成器提供长度与四类字符开关', () => {
   const doc = new JSDOM(html).window.document;
   const length = doc.getElementById('generator-length');
