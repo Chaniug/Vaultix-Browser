@@ -507,7 +507,31 @@ async function persistAccount(): Promise<boolean> {
   return true;
 }
 
-let bwTwoFactorStep = false;
+/** 登录即解锁；这里只做「按策略被锁了」的如实反映，避免看起来像登录没生效 */
+async function pollBitwardenStatus(): Promise<void> {
+  const status = (await chrome.runtime.sendMessage({
+    type: MSG.STATUS,
+  })) as unknown as StatusResponse | null;
+  if (status === null) return;
+  if (status.bitwardenReady) {
+    if (bwStep === 'password' && byId('bw-login-status').textContent === '') {
+      setBitwardenStep('unlocked');
+      byId('bw-login-status').textContent = '✓ 已登录并解锁';
+    }
+    return;
+  }
+  if (bwStep === 'unlocked') {
+    setBitwardenStep('password');
+    byId('bw-login-status').textContent =
+      '会话已按锁定策略自动锁定，请重新输入主密码（策略见「锁定与保存」）';
+  }
+}
+
+async function lockBitwarden(): Promise<void> {
+  await chrome.runtime.sendMessage({ type: MSG.LOCK });
+  setBitwardenStep('password');
+  byId('bw-login-status').textContent = '已锁定，重新登录需要主密码';
+}
 
 /**
  * 申请服务器访问权限。必须在这里做：`chrome.permissions.request` 需要用户手势，
@@ -538,12 +562,16 @@ async function requestServerPermission(): Promise<boolean> {
   }
 }
 
-function setBitwardenStep(step: 'password' | 'totp'): void {
-  bwTwoFactorStep = step === 'totp';
-  byId('bw-password-row').hidden = bwTwoFactorStep;
-  byId('bw-two-factor-row').hidden = !bwTwoFactorStep;
-  byId('bw-login').textContent = bwTwoFactorStep ? '验证并登录' : '登录并解锁凭证库';
-  if (!bwTwoFactorStep) {
+type BitwardenStep = 'password' | 'totp' | 'unlocked';
+let bwStep: BitwardenStep = 'password';
+
+function setBitwardenStep(step: BitwardenStep): void {
+  bwStep = step;
+  byId('bw-password-row').hidden = step !== 'password';
+  byId('bw-two-factor-row').hidden = step !== 'totp';
+  byId('bw-login').textContent =
+    step === 'unlocked' ? '锁定' : step === 'totp' ? '验证并登录' : '登录并解锁凭证库';
+  if (step !== 'totp') {
     byId('bw-provider-row').hidden = true;
     byId('bw-remember-row').hidden = true;
   }
@@ -568,7 +596,7 @@ async function bitwardenLogin(): Promise<void> {
   const status = byId('bw-login-status');
   const password = (byId('bw-master-password') as HTMLInputElement).value;
   const otp = (byId('bw-two-factor') as HTMLInputElement).value;
-  if (bwTwoFactorStep) {
+  if (bwStep === 'totp') {
     if (otp.length === 0) {
       status.textContent = '请输入验证码';
       return;
@@ -590,7 +618,7 @@ async function bitwardenLogin(): Promise<void> {
   const result = (await chrome.runtime.sendMessage({
     type: MSG.UNLOCK,
     // 第二步不重传主密码：后台在第一步已挂起（5 分钟有效）
-    ...(bwTwoFactorStep ? {} : { masterPassword: password }),
+    ...(bwStep === 'totp' ? {} : { masterPassword: password }),
     ...(otp.length > 0 ? { twoFactorCode: otp } : {}),
     ...(provider !== undefined && Number.isFinite(provider) ? { twoFactorProvider: provider } : {}),
     ...(!byId('bw-remember-row').hidden &&
@@ -616,29 +644,40 @@ async function bitwardenLogin(): Promise<void> {
       status.textContent = '验证已过期，请重新输入主密码';
       return;
     }
-    const base = bwTwoFactorStep
-      ? '验证码错误或已过期，请重试'
-      : result.code === 'UNSUPPORTED_KDF'
-        ? '服务端要求 Argon2 加密，当前版本暂不支持'
-        : result.code === 'PRELOGIN_FAILED'
-          ? '连不上服务器：拿不到 KDF 配置，请检查服务地址与网络'
-          : result.code === 'TOKEN_REJECTED'
-            ? '服务器拒绝了登录请求（不是密码问题），请确认服务地址是 Bitwarden / Vaultwarden'
-            : result.code === 'INVALID_CREDENTIALS'
-              ? '主密码错误，请重试'
-              : '登录失败，请检查网络与服务地址';
+    const base =
+      bwStep === 'totp'
+        ? '验证码错误或已过期，请重试'
+        : result.code === 'UNSUPPORTED_KDF'
+          ? '服务端要求 Argon2 加密，当前版本暂不支持'
+          : result.code === 'PRELOGIN_FAILED'
+            ? '连不上服务器：拿不到 KDF 配置，请检查服务地址与网络'
+            : result.code === 'TOKEN_REJECTED'
+              ? '服务器拒绝了登录请求（不是密码问题），请确认服务地址是 Bitwarden / Vaultwarden'
+              : result.code === 'INVALID_CREDENTIALS'
+                ? '主密码错误，请重试'
+                : '登录失败，请检查网络与服务地址';
     status.textContent = result.detail === undefined ? base : `${base}（${result.detail}）`;
     return;
   }
-  setBitwardenStep('password');
+  setBitwardenStep('unlocked');
   (byId('bw-two-factor') as HTMLInputElement).value = '';
-  status.textContent = '✓ 已登录并解锁';
+  status.textContent = '✓ 已登录并解锁（会话会按「锁定与保存」里的策略自动上锁）';
   byId('sync-status').textContent = '';
 }
 
 byId('bw-login').addEventListener('click', () => {
+  if (bwStep === 'unlocked') {
+    void lockBitwarden();
+    return;
+  }
   void bitwardenLogin();
 });
+
+// 页面开着时持续反映真实会话状态：被策略锁了就回到输入密码，而不是让用户以为登录没生效
+window.setInterval(() => {
+  void pollBitwardenStatus();
+}, 5000);
+void pollBitwardenStatus();
 
 byId('server-url').addEventListener('change', () => {
   const normalized = normalizeServerUrl(valueOf('server-url'));
