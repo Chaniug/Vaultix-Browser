@@ -28,6 +28,7 @@ import { DEFAULT_LOCK_POLICY, isLockSnapshot, LockManager } from '../core/lock-m
 import type { LockPolicy } from '../core/lock-manager.js';
 import { coerceDraft, decideSaveAction } from '../core/save.js';
 import { toSearchView, type SearchView } from '../core/suggest.js';
+import { applySourceFilter } from '../core/dedupe.js';
 import type {
   BackendAdapter,
   BackendSource,
@@ -81,6 +82,10 @@ interface StoredSettings {
   readonly blockedDomains?: readonly string[];
   readonly excludedSaveDomains?: readonly string[];
   readonly defaultUriMatch?: UriMatchType;
+  /** 只显示默认库的条目（另一库不参与候选） */
+  readonly singleSourceOnly?: boolean;
+  /** 同一站点 + 同一账号只保留一条（默认库优先） */
+  readonly dedupeDuplicates?: boolean;
 }
 
 interface PendingSave {
@@ -101,6 +106,8 @@ const SETTINGS_KEYS = [
   'blockedDomains',
   'excludedSaveDomains',
   'defaultUriMatch',
+  'singleSourceOnly',
+  'dedupeDuplicates',
 ];
 const OFFSCREEN_URL = 'ui/offscreen.html';
 /**
@@ -161,6 +168,12 @@ async function loadSettings(): Promise<void> {
     ...(typeof stored.autoFillOnLoad === 'boolean'
       ? { autoFillOnLoad: stored.autoFillOnLoad }
       : {}),
+    ...(typeof stored.singleSourceOnly === 'boolean'
+      ? { singleSourceOnly: stored.singleSourceOnly }
+      : {}),
+    ...(typeof stored.dedupeDuplicates === 'boolean'
+      ? { dedupeDuplicates: stored.dedupeDuplicates }
+      : {}),
     ...(Array.isArray(stored.blockedDomains)
       ? {
           blockedDomains: stored.blockedDomains.filter(
@@ -187,15 +200,27 @@ async function loadSettings(): Promise<void> {
   if (isLockSnapshot(sessionState.lockSession)) lockManager.restore(sessionState.lockSession);
 }
 
-/** 只刷新域名 / URI 设置，不重建 LockManager（否则保存设置会把已解锁会话误锁） */
+/** 只刷新域名 / URI / 来源与去重设置，不重建 LockManager（否则保存设置会把已解锁会话误锁） */
 async function reloadDomainSettings(): Promise<void> {
   const stored = await chrome.storage.local.get([
     'blockedDomains',
     'excludedSaveDomains',
     'defaultUriMatch',
+    'defaultFillSource',
+    'singleSourceOnly',
+    'dedupeDuplicates',
   ]);
   settings = {
     ...settings,
+    ...(stored.defaultFillSource === 'bitwarden' || stored.defaultFillSource === 'keepassxc'
+      ? { defaultFillSource: stored.defaultFillSource }
+      : {}),
+    ...(typeof stored.singleSourceOnly === 'boolean'
+      ? { singleSourceOnly: stored.singleSourceOnly }
+      : {}),
+    ...(typeof stored.dedupeDuplicates === 'boolean'
+      ? { dedupeDuplicates: stored.dedupeDuplicates }
+      : {}),
     ...(Array.isArray(stored.blockedDomains)
       ? {
           blockedDomains: stored.blockedDomains.filter(
@@ -356,6 +381,17 @@ function fillPriority(): readonly BackendSource[] {
   return [primary, primary === 'bitwarden' ? 'keepassxc' : 'bitwarden'];
 }
 
+/** 按用户设置收敛来源（只显示默认库 / 同站点同账号去重），并把收起的条数带给 UI */
+function viewOf(items: readonly CredentialItem[]): SearchView {
+  const filtered = applySourceFilter(items, {
+    defaultSource: settings.defaultFillSource ?? 'bitwarden',
+    ...(settings.singleSourceOnly === true ? { singleSourceOnly: true } : {}),
+    ...(settings.dedupeDuplicates === true ? { dedupeDuplicates: true } : {}),
+  });
+  const view = toSearchView(filtered.items);
+  return filtered.removed > 0 ? { ...view, deduped: filtered.removed } : view;
+}
+
 /** 当前可以写入的来源；默认保存目标排第一 */
 function writableSources(adapters: readonly BackendAdapter[]): readonly BackendSource[] {
   const preferred = settings.defaultSaveSource ?? 'bitwarden';
@@ -414,7 +450,7 @@ async function findAnyItem(source: BackendSource, id: string): Promise<Credentia
 async function handleListAll(): Promise<SearchView> {
   const adapters = await ensureAdapters();
   const items = (await Promise.all(adapters.map((adapter) => adapter.listAll()))).flat();
-  return toSearchView(items);
+  return viewOf(items);
 }
 
 function statusResponse(): StatusResponse {
@@ -432,6 +468,8 @@ function statusResponse(): StatusResponse {
       (bitwarden?.capabilities.write === true && bwReady) ||
       (keepass?.capabilities.write === true && kpReady),
     defaultFillSource: settings.defaultFillSource ?? 'bitwarden',
+    singleSourceOnly: settings.singleSourceOnly === true,
+    dedupeDuplicates: settings.dedupeDuplicates === true,
     defaultSaveSource: settings.defaultSaveSource ?? 'bitwarden',
   };
 }
@@ -655,7 +693,7 @@ async function handleSearch(url: unknown): Promise<SearchView> {
     ok: items.length > 0,
     durationMs: Date.now() - started,
   });
-  return toSearchView(items);
+  return viewOf(items);
 }
 
 async function handlePageSuggestions(
@@ -671,7 +709,7 @@ async function handlePageSuggestions(
   }
   const adapters = await ensureAdapters();
   return {
-    ...toSearchView(items),
+    ...viewOf(items),
     ...(blocked ? { blocked: true } : {}),
     autoFillOnLoad: settings.autoFillOnLoad !== false,
     anyReady: adapters.length > 0,

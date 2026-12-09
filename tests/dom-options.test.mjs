@@ -93,6 +93,15 @@ test('Bitwarden 卡片内就有登录入口，且验证码行默认隐藏', () =
   assert.ok(card?.querySelector('#server-url-hint'));
 });
 
+test('填充来源卡片：默认库下拉 + 去重与单库两个开关', () => {
+  const doc = new JSDOM(html).window.document;
+  const card = doc.getElementById('sources');
+  assert.ok(card);
+  assert.ok(card.querySelector('#default-fill-source'));
+  assert.ok(card.querySelector('#dedupe-duplicates'));
+  assert.ok(card.querySelector('#single-source-only'));
+});
+
 test('Bitwarden 卡片有手动同步入口，外观卡片提供三种主题', () => {
   const doc = new JSDOM(html).window.document;
   assert.ok(doc.getElementById('sync-now')?.closest('#bitwarden'));

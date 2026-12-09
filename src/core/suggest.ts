@@ -26,6 +26,8 @@ export interface SearchView {
   readonly ambiguous: boolean;
   /** 当前域名被用户屏蔽，UI 应给出"已屏蔽"提示而不是"无匹配" */
   readonly blocked?: boolean;
+  /** 因「只显示默认库」或「同站点同账号去重」被收起的条数 */
+  readonly deduped?: number;
 }
 
 export function toSuggestion(item: CredentialItem): Suggestion {

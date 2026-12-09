@@ -113,6 +113,20 @@ function setState(status: StatusResponse): void {
     sourceTabs[source].setAttribute('aria-pressed', String(status.defaultFillSource === source));
   }
 
+  // 只显示默认库时把切换器收起来，并说明当前口径；去重开启时也给出提示
+  const sourceNote = byId('source-note');
+  const label = status.defaultFillSource === 'keepassxc' ? 'KeePassXC' : 'Bitwarden';
+  byId('source-switch').hidden = status.singleSourceOnly;
+  if (status.singleSourceOnly) {
+    sourceNote.textContent = `只显示 ${label}（可在设置页「填充来源」里改）`;
+    sourceNote.hidden = false;
+  } else if (status.dedupeDuplicates) {
+    sourceNote.textContent = `同一站点同一账号只保留一条，冲突时保留 ${label}`;
+    sourceNote.hidden = false;
+  } else {
+    sourceNote.hidden = true;
+  }
+
   // 只有 Bitwarden 需要登录；已登录或首页选的是 KeePassXC 时都收起登录框
   unlockPanel.hidden = status.bitwardenReady || status.defaultFillSource !== 'bitwarden';
   lockBtn.hidden = !status.bitwardenReady;
@@ -481,6 +495,12 @@ async function refresh(): Promise<void> {
     const note = document.createElement('div');
     note.className = 'notice';
     note.textContent = STRINGS.ambiguous;
+    resultsEl.append(note);
+  }
+  if (result.deduped !== undefined && result.deduped > 0) {
+    const note = document.createElement('div');
+    note.className = 'notice';
+    note.textContent = `已按设置收起 ${String(result.deduped)} 条重复条目`;
     resultsEl.append(note);
   }
   if (result.items.length === 0) {

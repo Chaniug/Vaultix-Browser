@@ -53,6 +53,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19" /></svg>
             外观
           </a>
+          <a href="#sources">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
+            填充来源
+          </a>
           <span class="nav-label">安全</span>
           <a href="#security">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
@@ -249,6 +253,46 @@
           </p>
         </div>
       </section>
+
+          <section class="card" id="sources">
+            <div class="card-head">
+              <span class="badge source-badge bitwarden" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
+              </span>
+              <div>
+                <h2>填充来源与去重</h2>
+                <p>决定候选里出现哪些库、重复条目怎么合并</p>
+              </div>
+            </div>
+            <div class="card-body grid-2">
+              <label class="field">
+                <span>默认密码库 <em>同站点冲突时优先</em></span>
+                <select id="default-fill-source">
+                  <option value="bitwarden">Bitwarden / Vaultwarden</option>
+                  <option value="keepassxc">KeePassXC</option>
+                </select>
+              </label>
+            </div>
+            <div class="card-body" style="padding-top: 0">
+              <label class="switch-row">
+                <input id="dedupe-duplicates" type="checkbox" />
+                <span>
+                  同一站点同一账号只保留一条
+                  <small>冲突时保留默认密码库的那一条</small>
+                </span>
+              </label>
+              <label class="switch-row">
+                <input id="single-source-only" type="checkbox" />
+                <span>
+                  只显示默认密码库
+                  <small>另一个库完全不参与候选</small>
+                </span>
+              </label>
+              <p class="hint">
+                两项都不勾选时，两个库的条目都会显示，默认库排在前面。去重只影响显示，不改动任何密码库数据。
+              </p>
+            </div>
+          </section>
 
           <section class="card" id="appearance">
             <div class="card-head">

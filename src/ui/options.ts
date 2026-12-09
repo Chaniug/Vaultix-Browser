@@ -108,6 +108,9 @@ async function load(): Promise<void> {
     'blockedDomains',
     'excludedSaveDomains',
     'defaultUriMatch',
+    'defaultFillSource',
+    'singleSourceOnly',
+    'dedupeDuplicates',
   ]);
   if (typeof stored.serverUrl === 'string') setValue('server-url', stored.serverUrl);
   if (stored.mode === 'bitwarden.cloud' || stored.mode === 'vaultwarden') {
@@ -137,6 +140,11 @@ async function load(): Promise<void> {
   setValue('blocked-domains', domainText(stored.blockedDomains));
   setValue('excluded-save-domains', domainText(stored.excludedSaveDomains));
   if (isUriMatch(stored.defaultUriMatch)) setValue('default-uri-match', stored.defaultUriMatch);
+  if (stored.defaultFillSource === 'bitwarden' || stored.defaultFillSource === 'keepassxc') {
+    setValue('default-fill-source', stored.defaultFillSource);
+  }
+  setChecked('single-source-only', stored.singleSourceOnly === true);
+  setChecked('dedupe-duplicates', stored.dedupeDuplicates === true);
   await refreshAllowAll();
   await renderAssociationStatus();
   await renderSites();
@@ -193,6 +201,9 @@ async function save(): Promise<void> {
       serverUrl,
       mode,
       email: valueOf('email'),
+      defaultFillSource: valueOf('default-fill-source') === 'keepassxc' ? 'keepassxc' : 'bitwarden',
+      singleSourceOnly: checkedOf('single-source-only'),
+      dedupeDuplicates: checkedOf('dedupe-duplicates'),
       defaultSaveSource: valueOf('default-save-source') === 'keepassxc' ? 'keepassxc' : 'bitwarden',
       lockPolicy: {
         backgroundLockMs: background.ms,
@@ -678,6 +689,22 @@ window.setInterval(() => {
   void pollBitwardenStatus();
 }, 5000);
 void pollBitwardenStatus();
+
+/** 来源与去重开关：改了立刻生效，不必等「保存设置」 */
+for (const id of ['default-fill-source', 'single-source-only', 'dedupe-duplicates']) {
+  byId(id).addEventListener('change', () => {
+    void (async () => {
+      await chrome.storage.local.set({
+        defaultFillSource:
+          valueOf('default-fill-source') === 'keepassxc' ? 'keepassxc' : 'bitwarden',
+        singleSourceOnly: checkedOf('single-source-only'),
+        dedupeDuplicates: checkedOf('dedupe-duplicates'),
+      });
+      await chrome.runtime.sendMessage({ type: MSG.RELOAD_SETTINGS });
+      toast('已生效');
+    })();
+  });
+}
 
 byId('server-url').addEventListener('change', () => {
   const normalized = normalizeServerUrl(valueOf('server-url'));

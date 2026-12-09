@@ -55,7 +55,7 @@
         <button id="lock" class="chip-btn" type="button">锁定</button>
       </div>
 
-      <div class="source-switch" role="group" aria-label="默认填充库">
+      <div id="source-switch" class="source-switch" role="group" aria-label="默认填充库">
         <button id="source-keepassxc" class="source-tab" type="button">
           <span class="source-tab-badge kp">KP</span>
           <span>KeePassXC</span>
@@ -65,6 +65,7 @@
           <span>Bitwarden</span>
         </button>
       </div>
+      <p id="source-note" class="hint" hidden></p>
 
       <section id="unlock-panel" class="unlock-panel" hidden>
         <label class="field">

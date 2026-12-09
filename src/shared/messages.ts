@@ -292,6 +292,10 @@ export interface StatusResponse {
   readonly defaultFillSource: BackendSource;
   /** 默认保存目标，来自设置页 */
   readonly defaultSaveSource: BackendSource;
+  /** 只显示默认库的条目（另一库不参与候选） */
+  readonly singleSourceOnly: boolean;
+  /** 同一站点 + 同一账号只保留一条（默认库优先） */
+  readonly dedupeDuplicates: boolean;
 }
 
 export interface PageSuggestionsResponse extends SearchView {
