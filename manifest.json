@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Vaultix Browser",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "统一填充 Bitwarden/Vaultwarden 与 KeePassXC：一键取用凭证、安全写回新密码，主密码永不落盘。",
   "license": "GPL-3.0-only",
   "homepage_url": "https://github.com/Chaniug/Vaultix-Browser",
