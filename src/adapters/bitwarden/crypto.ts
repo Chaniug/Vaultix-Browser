@@ -43,13 +43,18 @@ async function pbkdf2(
   return new Uint8Array(bits);
 }
 
-/** 主密钥：PBKDF2(masterPassword, lowercase(email), iterations) */
+/**
+ * 主密钥：PBKDF2(masterPassword, salt, iterations)。
+ * salt 优先用服务端 prelogin 下发的值；没有才用规范化后的邮箱（官方同款兜底）。
+ */
 export function deriveMasterKey(
   email: string,
   masterPassword: string,
   iterations = PBKDF2_ITERATIONS,
+  salt?: string,
 ): Promise<Uint8Array> {
-  return pbkdf2(utf8ToBytes(masterPassword), utf8ToBytes(email.toLowerCase()), iterations);
+  const actualSalt = salt ?? email.trim().toLowerCase();
+  return pbkdf2(utf8ToBytes(masterPassword), utf8ToBytes(actualSalt), iterations);
 }
 
 /** HKDF-Expand（RFC 5869 单步）：Bitwarden 以 masterKey 作为 PRK，info 固定 'enc' / 'mac'。 */

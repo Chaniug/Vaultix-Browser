@@ -579,9 +579,13 @@ async function unlock(): Promise<void> {
       ? '验证码错误或已过期，请重试'
       : result.code === 'UNSUPPORTED_KDF'
         ? '服务端要求 Argon2 加密，当前版本暂不支持，请改用 PBKDF2 配置'
-        : result.code === 'INVALID_CREDENTIALS'
-          ? '主密码错误，请重试'
-          : '登录失败，请检查网络与服务地址';
+        : result.code === 'PRELOGIN_FAILED'
+          ? '连不上服务器：拿不到 KDF 配置，请检查服务地址与网络'
+          : result.code === 'TOKEN_REJECTED'
+            ? '服务器拒绝了登录请求（不是密码问题），请确认服务地址'
+            : result.code === 'INVALID_CREDENTIALS'
+              ? '主密码错误，请重试'
+              : '登录失败，请检查网络与服务地址';
     flashStatus(message);
     return;
   }

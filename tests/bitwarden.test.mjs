@@ -333,7 +333,29 @@ test('2FA 响应解析：新版 two_factor_providers 与旧版数组都能带出
   }
 });
 
-test('非 2FA 的 400 映射为 INVALID_CREDENTIALS，不再误报验证码', async () => {
+test('服务端明确说用户名或密码错误 → INVALID_CREDENTIALS', async () => {
+  const stub = installTokenStub(
+    () =>
+      new Response(
+        JSON.stringify({
+          error: 'invalid_grant',
+          error_description: 'invalid_username_or_password',
+        }),
+        { status: 400 },
+      ),
+  );
+  try {
+    const client = new BitwardenClient('https://vault.example.test', 'vaultwarden');
+    await assert.rejects(
+      () => client.loginWithPassword(EMAIL, 'bad-hash'),
+      (error) => error.code === 'INVALID_CREDENTIALS',
+    );
+  } finally {
+    stub.restore();
+  }
+});
+
+test('说不清原因的 400 → TOKEN_REJECTED，不再误报密码错误', async () => {
   const stub = installTokenStub(
     () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 }),
   );
@@ -341,7 +363,7 @@ test('非 2FA 的 400 映射为 INVALID_CREDENTIALS，不再误报验证码', as
     const client = new BitwardenClient('https://vault.example.test', 'vaultwarden');
     await assert.rejects(
       () => client.loginWithPassword(EMAIL, 'bad-hash'),
-      (error) => error.code === 'INVALID_CREDENTIALS',
+      (error) => error.code === 'TOKEN_REJECTED',
     );
   } finally {
     stub.restore();

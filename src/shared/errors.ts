@@ -9,6 +9,10 @@ export const ERROR_CODES = {
   PROTOCOL_MISMATCH: 'PROTOCOL_MISMATCH',
   DECRYPT_FAILED: 'DECRYPT_FAILED',
   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
+  /** prelogin 阶段就没连上 / 拿不到 KDF 配置：与密码无关，不能报「密码错误」 */
+  PRELOGIN_FAILED: 'PRELOGIN_FAILED',
+  /** token 端点拒绝了请求，但不是密码问题（例如端点不对、被网关拦截） */
+  TOKEN_REJECTED: 'TOKEN_REJECTED',
   TWO_FACTOR_REQUIRED: 'TWO_FACTOR_REQUIRED',
   /** 服务端要求 Argon2 KDF，当前构建不含 WASM，明确告知而不是伪装成密码错误 */
   UNSUPPORTED_KDF: 'UNSUPPORTED_KDF',

@@ -82,6 +82,11 @@ export interface PreloginResponse {
   readonly kdfIterations: number;
   readonly kdfMemory?: number;
   readonly kdfParallelism?: number;
+  /**
+   * 主密钥派生用的 salt。官方实现优先用服务端下发的 `Salt`，
+   * 服务端没给才退回规范化后的邮箱——直接用邮箱会导致主密钥错误、认证哈希对不上。
+   */
+  readonly salt: string;
 }
 
 /** Bitwarden Identity 在 2FA 未完成时返回的可用方式。编号与官方 TwoFactorProviderType 一致。 */

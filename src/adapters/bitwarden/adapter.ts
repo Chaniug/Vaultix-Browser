@@ -180,7 +180,8 @@ export class BitwardenAdapter implements BackendAdapter {
 
       const prelogin = await this.client.prelogin(email);
       const iterations = this.config.kdfIterations ?? prelogin.kdfIterations;
-      const masterKey = await deriveMasterKey(email, masterPassword, iterations);
+      // salt 用服务端下发的值（没有才退回邮箱）——用错会导致认证哈希对不上
+      const masterKey = await deriveMasterKey(email, masterPassword, iterations, prelogin.salt);
       // 认证哈希：单轮 PBKDF2(masterKey, 主密码)；解封用户密钥：HKDF 拉伸的 enc/mac 密钥。
       const authHash = await hashMasterPassword(masterKey, masterPassword);
       const stretchedKey = await stretchMasterKey(masterKey);
