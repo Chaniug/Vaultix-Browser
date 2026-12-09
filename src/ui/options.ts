@@ -8,7 +8,13 @@ import {
   type BrowserKind,
 } from '../core/default-filler.js';
 import type { UriMatchType } from '../core/types.js';
-import { MSG, type StatusResponse } from '../shared/messages.js';
+import {
+  MSG,
+  type StatusResponse,
+  type TwoFactorOption,
+  type UnlockResponse,
+} from '../shared/messages.js';
+import { normalizeServerUrl } from '../shared/url.js';
 import { STRINGS } from './strings.js';
 import {
   ANIMATIONS_KEY,
@@ -168,13 +174,23 @@ async function save(): Promise<void> {
   const background = lockSetting('background-lock', 5 * 60_000);
   const idle = lockSetting('idle-lock', 15 * 60_000);
   const theme = valueOf('theme');
+  // 自建才需要服务地址；官方云固定用官方域名，避免空地址让登录直接失败
+  const serverUrl =
+    mode === 'vaultwarden'
+      ? normalizeServerUrl(valueOf('server-url'))
+      : 'https://vault.bitwarden.com';
+  if (serverUrl === null) {
+    toast('服务地址无效：需要 https:// 开头（本机可用 http://localhost）', true);
+    return;
+  }
+  setValue('server-url', serverUrl);
   try {
     if (isTheme(theme)) await saveTheme(theme);
     await chrome.storage.local.set({
       [DENSITY_KEY]: isDensity(valueOf('density')) ? valueOf('density') : 'comfortable',
       [ANIMATIONS_KEY]: checkedOf('animations'),
 
-      serverUrl: valueOf('server-url'),
+      serverUrl,
       mode,
       email: valueOf('email'),
       defaultSaveSource: valueOf('default-save-source') === 'keepassxc' ? 'keepassxc' : 'bitwarden',
@@ -463,6 +479,135 @@ function renderDefaultFiller(): void {
   copyTargetUrl = currentUrl;
   byId('default-filler-status').textContent = `当前浏览器：${BROWSER_LABEL[browser]}`;
 }
+
+// ---------- Bitwarden 登录（两步：先密码，再验证码） ----------
+
+/** 登录前先把账号配置落库：后台 handleUnlock 读的是已保存的设置 */
+async function persistAccount(): Promise<boolean> {
+  const mode = valueOf('mode') === 'vaultwarden' ? 'vaultwarden' : 'bitwarden.cloud';
+  const email = valueOf('email').trim();
+  let serverUrl = 'https://vault.bitwarden.com';
+  if (mode === 'vaultwarden') {
+    const normalized = normalizeServerUrl(valueOf('server-url'));
+    if (normalized === null) {
+      byId('server-url-hint').textContent =
+        '服务地址无效：需要 https:// 开头（本机可用 http://localhost）';
+      return false;
+    }
+    serverUrl = normalized;
+    setValue('server-url', normalized);
+    byId('server-url-hint').textContent = '';
+  }
+  if (email.length === 0) {
+    byId('bw-login-status').textContent = '请先填写邮箱';
+    return false;
+  }
+  await chrome.storage.local.set({ serverUrl, mode, email });
+  await chrome.runtime.sendMessage({ type: MSG.RELOAD_SETTINGS });
+  return true;
+}
+
+let bwTwoFactorStep = false;
+
+function setBitwardenStep(step: 'password' | 'totp'): void {
+  bwTwoFactorStep = step === 'totp';
+  byId('bw-password-row').hidden = bwTwoFactorStep;
+  byId('bw-two-factor-row').hidden = !bwTwoFactorStep;
+  byId('bw-login').textContent = bwTwoFactorStep ? '验证并登录' : '登录并解锁凭证库';
+  if (!bwTwoFactorStep) {
+    byId('bw-provider-row').hidden = true;
+    byId('bw-remember-row').hidden = true;
+  }
+}
+
+function renderBitwardenTwoFactorOptions(options: readonly TwoFactorOption[]): void {
+  const select = byId('bw-two-factor-provider') as HTMLSelectElement;
+  select.replaceChildren();
+  for (const option of options) {
+    const item = document.createElement('option');
+    item.value = String(option.provider);
+    item.textContent =
+      option.hint === undefined ? option.label : `${option.label} · ${option.hint}`;
+    select.append(item);
+  }
+  byId('bw-provider-row').hidden = false;
+  byId('bw-remember-row').hidden = false;
+}
+
+async function bitwardenLogin(): Promise<void> {
+  const status = byId('bw-login-status');
+  const password = (byId('bw-master-password') as HTMLInputElement).value;
+  const otp = (byId('bw-two-factor') as HTMLInputElement).value;
+  if (bwTwoFactorStep) {
+    if (otp.length === 0) {
+      status.textContent = '请输入验证码';
+      return;
+    }
+  } else if (password.length === 0) {
+    status.textContent = '请输入主密码';
+    return;
+  }
+  if (!(await persistAccount())) return;
+
+  const providerRow = byId('bw-provider-row');
+  const provider = providerRow.hidden
+    ? undefined
+    : Number((byId('bw-two-factor-provider') as HTMLSelectElement).value);
+  const result = (await chrome.runtime.sendMessage({
+    type: MSG.UNLOCK,
+    // 第二步不重传主密码：后台在第一步已挂起（5 分钟有效）
+    ...(bwTwoFactorStep ? {} : { masterPassword: password }),
+    ...(otp.length > 0 ? { twoFactorCode: otp } : {}),
+    ...(provider !== undefined && Number.isFinite(provider) ? { twoFactorProvider: provider } : {}),
+    ...(!byId('bw-remember-row').hidden &&
+    (byId('bw-two-factor-remember') as HTMLInputElement).checked
+      ? { twoFactorRemember: true }
+      : {}),
+  })) as unknown as UnlockResponse;
+
+  (byId('bw-master-password') as HTMLInputElement).value = '';
+  if (!result.ok) {
+    if (result.needAccount === true) {
+      status.textContent = '请先填写邮箱与服务地址';
+      return;
+    }
+    if (result.twoFactorOptions !== undefined && result.twoFactorOptions.length > 0) {
+      renderBitwardenTwoFactorOptions(result.twoFactorOptions);
+      setBitwardenStep('totp');
+      status.textContent = '需要两步验证：选择方式并输入验证码';
+      return;
+    }
+    if (result.needPassword === true) {
+      setBitwardenStep('password');
+      status.textContent = '验证已过期，请重新输入主密码';
+      return;
+    }
+    status.textContent = bwTwoFactorStep
+      ? '验证码错误或已过期，请重试'
+      : result.code === 'UNSUPPORTED_KDF'
+        ? '服务端要求 Argon2 加密，当前版本暂不支持'
+        : result.code === 'INVALID_CREDENTIALS'
+          ? '主密码错误，请重试'
+          : '登录失败，请检查网络与服务地址';
+    return;
+  }
+  setBitwardenStep('password');
+  (byId('bw-two-factor') as HTMLInputElement).value = '';
+  status.textContent = '✓ 已登录并解锁';
+  byId('sync-status').textContent = '';
+}
+
+byId('bw-login').addEventListener('click', () => {
+  void bitwardenLogin();
+});
+
+byId('server-url').addEventListener('change', () => {
+  const normalized = normalizeServerUrl(valueOf('server-url'));
+  byId('server-url-hint').textContent =
+    normalized === null
+      ? '服务地址无效：需要 https:// 开头（本机可用 http://localhost）'
+      : `将使用 ${normalized}`;
+});
 
 byId('copy-password-settings').addEventListener('click', () => {
   void (async () => {

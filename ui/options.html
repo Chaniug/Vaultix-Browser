@@ -82,15 +82,50 @@
             <input id="email" type="email" autocomplete="username" placeholder="you@example.com" />
           </label>
           <label class="field" style="grid-column: 1 / -1">
-            <span>服务地址 <em>自建时填写</em></span>
-            <input id="server-url" type="url" placeholder="https://vault.example.com" />
+            <span>服务地址 <em>自建时填写，可只填域名</em></span>
+            <input id="server-url" type="text" placeholder="https://vault.example.com" />
+            <small id="server-url-hint" class="hint"></small>
           </label>
         </div>
         <div class="card-body" style="padding-top: 0">
+          <div class="grid-2">
+            <label class="field" id="bw-password-row">
+              <span>主密码 <em>仅内存态，不保存</em></span>
+              <input
+                id="bw-master-password"
+                type="password"
+                autocomplete="current-password"
+                placeholder="输入密码库主密码"
+              />
+            </label>
+            <label class="field" id="bw-two-factor-row" hidden>
+              <span>两步验证码</span>
+              <input
+                id="bw-two-factor"
+                type="text"
+                autocomplete="one-time-code"
+                inputmode="numeric"
+                placeholder="输入验证码"
+              />
+            </label>
+            <label class="field" id="bw-provider-row" hidden>
+              <span>两步验证方式</span>
+              <select id="bw-two-factor-provider"></select>
+            </label>
+            <label class="switch-row" id="bw-remember-row" hidden>
+              <input id="bw-two-factor-remember" type="checkbox" />
+              <span>在这台设备上记住验证（30 天）</span>
+            </label>
+          </div>
           <div class="inline-row">
+            <button id="bw-login" class="primary-btn" type="button">登录并解锁凭证库</button>
             <button id="sync-now" class="ghost-btn" type="button">立即同步</button>
+            <span id="bw-login-status" class="hint"></span>
             <span id="sync-status" class="hint"></span>
           </div>
+          <p class="hint">
+            登录顺序：先填邮箱与主密码并登录；服务端要求两步验证时，再选择方式并填验证码。主密码只在内存里用于解锁，不写入磁盘。
+          </p>
         </div>
       </section>
 

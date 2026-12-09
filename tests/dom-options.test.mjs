@@ -83,6 +83,16 @@ test('外观卡片提供紧凑模式与动画开关', () => {
   assert.ok(doc.getElementById('animations')?.closest('#appearance'));
 });
 
+test('Bitwarden 卡片内就有登录入口，且验证码行默认隐藏', () => {
+  const doc = new JSDOM(html).window.document;
+  const card = doc.getElementById('bitwarden');
+  assert.ok(card?.querySelector('#bw-master-password'));
+  assert.ok(card?.querySelector('#bw-login'));
+  assert.equal(card?.querySelector('#bw-two-factor-row')?.hasAttribute('hidden'), true);
+  assert.equal(card?.querySelector('#bw-provider-row')?.hasAttribute('hidden'), true);
+  assert.ok(card?.querySelector('#server-url-hint'));
+});
+
 test('Bitwarden 卡片有手动同步入口，外观卡片提供三种主题', () => {
   const doc = new JSDOM(html).window.document;
   assert.ok(doc.getElementById('sync-now')?.closest('#bitwarden'));

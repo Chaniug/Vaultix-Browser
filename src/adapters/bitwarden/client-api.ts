@@ -40,6 +40,13 @@ export interface ClientApiOptions {
   readonly timeoutMs?: number;
   /** 运行时 host 权限申请；测试可注入 */
   readonly requestPermission?: (origin: string) => Promise<boolean>;
+  /**
+   * 稳定的设备标识。官方客户端在登录与每次刷新都复用同一个值；
+   * 每次随机会让服务端不断新建设备，并可能让 refresh_token 绑定失效。
+   */
+  readonly deviceId?: string;
+  /** Bitwarden DeviceType：2=Chrome 扩展，3=Firefox 扩展，5=Edge 扩展 */
+  readonly deviceType?: string;
 }
 
 interface RequestOptions {
@@ -100,8 +107,20 @@ export class BitwardenClient {
   }
 
   async prelogin(email: string): Promise<PreloginResponse> {
-    const url = `${this.endpoints.apiBase}/api/accounts/prelogin?email=${encodeURIComponent(email)}`;
-    const data = await this.requestJson<Record<string, unknown>>(url);
+    // 官方客户端走 POST {identity}/accounts/prelogin（JSON { email }）；
+    // /api/accounts/prelogin 只是部分自建服务端的别名，官方云不保证存在。
+    let data: Record<string, unknown>;
+    try {
+      data = await this.requestJson<Record<string, unknown>>(
+        `${this.endpoints.identityBase}/accounts/prelogin`,
+        { method: 'POST', json: { email } },
+      );
+    } catch (error) {
+      if (!(error instanceof VaultixError)) throw error;
+      data = await this.requestJson<Record<string, unknown>>(
+        `${this.endpoints.apiBase}/api/accounts/prelogin?email=${encodeURIComponent(email)}`,
+      );
+    }
     const kdf = typeof data.kdf === 'number' ? data.kdf : 0;
     const iterations = data.kdfIterations;
     if (typeof iterations !== 'number' || iterations <= 0 || iterations > 10_000_000) {
@@ -210,12 +229,14 @@ export class BitwardenClient {
 
   private deviceFields(): Record<string, string> {
     return {
-      deviceType: '8',
+      // 默认按 Chrome 扩展上报；Edge / Firefox 由调用方传入对应编号
+      deviceType: this.options.deviceType ?? '2',
       deviceName: 'Vaultix Browser',
       deviceIdentifier:
-        typeof globalThis.crypto.randomUUID === 'function'
+        this.options.deviceId ??
+        (typeof globalThis.crypto.randomUUID === 'function'
           ? globalThis.crypto.randomUUID()
-          : '00000000-0000-0000-0000-000000000000',
+          : '00000000-0000-0000-0000-000000000000'),
     };
   }
 

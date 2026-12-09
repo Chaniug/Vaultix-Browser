@@ -47,6 +47,7 @@ import {
   type KeePassRpcAdapter,
 } from '../adapters/keepassrpc/index.js';
 import { ERROR_CODES, toErrorCode, TwoFactorRequiredError } from '../shared/errors.js';
+import { detectBrowser } from '../core/default-filler.js';
 import { logDebug, logWarn } from '../shared/logger.js';
 import { redactDomain } from '../shared/url.js';
 import {
@@ -328,6 +329,8 @@ async function restoreBitwardenSession(): Promise<void> {
     ...(settings.email !== undefined ? { email: settings.email } : {}),
     accessToken: stored.accessToken,
     symmetricKey: stored.symmetricKey,
+    deviceId: await bitwardenDeviceId(),
+    deviceType: bitwardenDeviceType(),
     ...(stored.refreshToken !== undefined ? { refreshToken: stored.refreshToken } : {}),
   });
 }
@@ -520,11 +523,35 @@ function twoFactorOptions(error: TwoFactorRequiredError): readonly TwoFactorOpti
   }));
 }
 
+const DEVICE_ID_KEY = 'bitwardenDeviceId';
+
+/**
+ * 设备标识必须稳定：官方客户端在登录与每次刷新都复用同一个值。
+ * 每次随机会让服务端不断新建设备，并可能让 refresh_token 的设备绑定失效。
+ * 它不是密钥，可以放 storage.local。
+ */
+async function bitwardenDeviceId(): Promise<string> {
+  const stored = await chrome.storage.local.get([DEVICE_ID_KEY]);
+  const existing = stored[DEVICE_ID_KEY];
+  if (typeof existing === 'string' && existing.length > 0) return existing;
+  const id = globalThis.crypto.randomUUID();
+  await chrome.storage.local.set({ [DEVICE_ID_KEY]: id });
+  return id;
+}
+
+/** Bitwarden DeviceType：2=Chrome 扩展，3=Firefox 扩展，5=Edge 扩展 */
+function bitwardenDeviceType(): string {
+  const data = (
+    navigator as unknown as { userAgentData?: { brands?: readonly { brand: string }[] } }
+  ).userAgentData;
+  const kind = detectBrowser(navigator.userAgent, data?.brands?.map((item) => item.brand) ?? []);
+  return kind === 'edge' ? '5' : kind === 'firefox' ? '3' : '2';
+}
+
 /**
  * 两步登录的中间态：第一步（主密码）已通过、等待第二步（2FA 验证码）。
  * 主密码只在后台内存里留 PENDING_LOGIN_TTL_MS，绝不写入 storage（S-1）。
- */
-interface PendingBitwardenLogin {
+ */ interface PendingBitwardenLogin {
   readonly email: string;
   readonly masterPassword: string;
   readonly at: number;
@@ -538,7 +565,11 @@ async function handleUnlock(message: {
   readonly twoFactorProvider?: number;
   readonly twoFactorRemember?: boolean;
 }): Promise<UnlockResponse> {
-  if (!settings.serverUrl || !settings.email) {
+  // 官方云不依赖用户填的服务地址；自建必须填
+  const serverUrl =
+    settings.serverUrl ??
+    (settings.mode === 'vaultwarden' ? undefined : 'https://vault.bitwarden.com');
+  if (!serverUrl || !settings.email) {
     // 没配账号时不能报「主密码错误」——那会误导用户反复重输
     return { ok: false, code: ERROR_CODES.INVALID_CREDENTIALS, needAccount: true };
   }
@@ -562,10 +593,12 @@ async function handleUnlock(message: {
   }
   try {
     bitwarden = createBitwardenAdapter({
-      serverUrl: settings.serverUrl,
+      serverUrl,
       mode: settings.mode ?? 'bitwarden.cloud',
       email: settings.email,
       masterPassword,
+      deviceId: await bitwardenDeviceId(),
+      deviceType: bitwardenDeviceType(),
       ...(message.twoFactorCode !== undefined ? { twoFactorCode: message.twoFactorCode } : {}),
       ...(message.twoFactorProvider !== undefined
         ? { twoFactorProvider: message.twoFactorProvider }

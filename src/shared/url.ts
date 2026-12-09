@@ -46,6 +46,21 @@ export function submitUrlFor(pageUrl: string, formAction?: string): string | und
   }
 }
 
+/**
+ * 服务地址规范化：用户常只填域名（bit.example.com），这里补上 https:// 再解析，只返回 origin。
+ * 返回 null 表示无法解析或协议不受支持（自建必须 HTTPS，本机 localhost 例外）。
+ */
+export function normalizeServerUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    return assertHttpsOrLoopback(withScheme, { allowLoopback: true });
+  } catch {
+    return null;
+  }
+}
+
 /** S-3：所有发往后端的地址必须经此函数校验 */
 export function assertHttpsOrLoopback(
   raw: string,

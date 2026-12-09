@@ -25,6 +25,10 @@ export interface BitwardenConfig {
   readonly twoFactorProvider?: number;
   /** 是否请求「记住本机 30 天」；仅在用户明确勾选时为 true */
   readonly twoFactorRemember?: boolean;
+  /** 稳定的设备标识（跨登录与刷新复用）；不敏感，可存 storage.local */
+  readonly deviceId?: string;
+  /** Bitwarden DeviceType 编号字符串：2=Chrome 扩展，3=Firefox 扩展，5=Edge 扩展 */
+  readonly deviceType?: string;
   /** 请求超时，默认 15000ms */
   readonly timeoutMs?: number;
 }

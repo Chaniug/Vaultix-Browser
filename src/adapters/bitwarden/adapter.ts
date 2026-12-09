@@ -130,6 +130,8 @@ export class BitwardenAdapter implements BackendAdapter {
       client ??
       new BitwardenClient(config.serverUrl, config.mode, {
         requestPermission: requestHostPermission,
+        ...(config.deviceId !== undefined ? { deviceId: config.deviceId } : {}),
+        ...(config.deviceType !== undefined ? { deviceType: config.deviceType } : {}),
       });
     const token = config.accessToken;
     const symmetric = config.symmetricKey;
