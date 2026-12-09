@@ -28,7 +28,7 @@ import {
   stretchMasterKey,
   encryptCipherString,
 } from './crypto.js';
-import type { BitwardenConfig, Cipher, TokenResponse } from './types.js';
+import type { BitwardenConfig, BitwardenRemembered, Cipher, TokenResponse } from './types.js';
 import {
   registerCredential,
   createAssertion,
@@ -118,6 +118,9 @@ export class BitwardenAdapter implements BackendAdapter {
 
   private readonly client: BitwardenClient;
   private session: Session | null = null;
+  /** 拉伸主密钥：仅内存，用于加密「记住登录」材料与轮换 refresh token */
+  private stretchedKey: Uint8Array | null = null;
+  private remembered: BitwardenRemembered | null = null;
   private cache: { readonly at: number; readonly ciphers: readonly Cipher[] } | null = null;
   /** 同一时刻只发一个 refresh_token 请求；其余调用共享同一个 Promise（对齐官方 refreshTokenPromise） */
   private refreshing: Promise<Session> | null = null;
@@ -167,6 +170,49 @@ export class BitwardenAdapter implements BackendAdapter {
     };
   }
 
+  /**
+   * 可落盘的「记住登录」材料（DEC-012）：两样都由主密码派生密钥加密，
+   * 磁盘被抄走也解不开；不含明文凭证与解密后的库密钥。
+   */
+  exportRemembered(): BitwardenRemembered | null {
+    return this.remembered;
+  }
+
+  /**
+   * 用主密码解锁已记住的登录：不需要 2FA，也不需要重新走密码授权。
+   * 主密码不对会在 MAC 校验处失败（DECRYPT_FAILED），由调用方回落到完整登录。
+   */
+  async unlockRemembered(remembered: BitwardenRemembered, masterPassword: string): Promise<void> {
+    const email = this.config.email;
+    if (email === undefined || email.length === 0) {
+      throw new VaultixError(ERROR_CODES.INVALID_CREDENTIALS);
+    }
+    const prelogin = await this.client.prelogin(email);
+    const masterKey = await deriveMasterKey(
+      email,
+      masterPassword,
+      prelogin.kdfIterations,
+      prelogin.salt,
+    );
+    const stretchedKey = await stretchMasterKey(masterKey);
+    const symmetricKey = await decryptSymmetricKey(remembered.protectedKey, stretchedKey);
+    const refreshToken = await decryptCipherString(remembered.refreshTokenEnc, stretchedKey);
+    const token = await this.client.refreshToken(refreshToken);
+    const nextRefresh = token.refresh_token ?? refreshToken;
+    this.session = {
+      token: token.access_token,
+      refreshToken: nextRefresh,
+      symmetricKey,
+      expiresAt: Date.now() + token.expires_in * 1000,
+    };
+    this.stretchedKey = stretchedKey;
+    this.remembered = {
+      protectedKey: remembered.protectedKey,
+      refreshTokenEnc: await encryptCipherString(nextRefresh, stretchedKey),
+    };
+    this.cache = null;
+  }
+
   /** 登录 + 派生密钥。主密码只在调用期间驻留内存，绝不写盘。 */
   async login(): Promise<void> {
     const started = Date.now();
@@ -213,6 +259,15 @@ export class BitwardenAdapter implements BackendAdapter {
         symmetricKey,
         expiresAt: Date.now() + token.expires_in * 1000,
       };
+      // 记住登录：refresh token 用拉伸主密钥加密后才允许落盘（DEC-012）
+      this.stretchedKey = stretchedKey;
+      this.remembered =
+        token.refresh_token === undefined
+          ? null
+          : {
+              protectedKey,
+              refreshTokenEnc: await encryptCipherString(token.refresh_token, stretchedKey),
+            };
       this.cache = { at: Date.now(), ciphers: sync.ciphers };
       logDebug('bitwarden.login', {
         backend: 'bitwarden',
@@ -264,6 +319,9 @@ export class BitwardenAdapter implements BackendAdapter {
   lock(): void {
     this.session = null;
     this.cache = null;
+    // 派生材料一并从内存清掉；磁盘上那份「记住登录」仍是密文，需主密码才能解
+    this.stretchedKey = null;
+    this.remembered = null;
   }
 
   /** 写回凭证（DEC-010）：新建或更新 Cipher；失败收敛为 ok:false，不抛异常 */
@@ -598,12 +656,28 @@ export class BitwardenAdapter implements BackendAdapter {
       .then((token: TokenResponse) => {
         const next = this.withRefreshedToken(session, token);
         this.session = next;
+        void this.rotateRemembered(token);
         return next;
       })
       .finally(() => {
         this.refreshing = null;
       });
     return this.refreshing;
+  }
+
+  /** refresh token 轮换后同步更新「记住登录」材料（仍用拉伸主密钥加密） */
+  private async rotateRemembered(token: TokenResponse): Promise<void> {
+    if (
+      this.stretchedKey === null ||
+      this.remembered === null ||
+      token.refresh_token === undefined
+    ) {
+      return;
+    }
+    this.remembered = {
+      protectedKey: this.remembered.protectedKey,
+      refreshTokenEnc: await encryptCipherString(token.refresh_token, this.stretchedKey),
+    };
   }
 
   private withRefreshedToken(session: Session, token: TokenResponse): Session {

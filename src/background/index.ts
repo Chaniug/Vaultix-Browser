@@ -41,6 +41,7 @@ import {
   createBitwardenAdapter,
   type BitwardenAdapter,
   type BitwardenMode,
+  type BitwardenRemembered,
 } from '../adapters/bitwarden/index.js';
 import {
   createKeePassRpcAdapter,
@@ -257,9 +258,7 @@ async function evaluateLock(): Promise<void> {
   const before = lockManager.getState();
   if (lockManager.tick() === before) return;
   if (before === 'unlocked') {
-    bitwarden?.lock();
-    pendingBitwardenLogin = null;
-    await chrome.storage.session.remove(['bitwardenSession']);
+    await applyLock(true);
     logDebug('background.lock.expired', { ok: true });
   }
   await persistLock(true);
@@ -277,6 +276,17 @@ function isLockPolicy(value: unknown): value is LockPolicy {
   if (typeof candidate.backgroundLockMs !== 'number' || typeof candidate.idleLockMs !== 'number') {
     return false;
   }
+  const timeout = candidate.vaultTimeout;
+  const timeoutOk =
+    timeout === undefined ||
+    typeof timeout === 'number' ||
+    timeout === 'never' ||
+    timeout === 'onRestart' ||
+    timeout === 'onSleep' ||
+    timeout === 'onLocked';
+  const action = candidate.vaultTimeoutAction;
+  const actionOk = action === undefined || action === 'lock' || action === 'logout';
+  if (!timeoutOk || !actionOk) return false;
   return ['backgroundLockNever', 'idleLockNever', 'lockOnWindowBlur', 'lockOnSleep'].every(
     (key) => candidate[key] === undefined || typeof candidate[key] === 'boolean',
   );
@@ -453,7 +463,7 @@ async function handleListAll(): Promise<SearchView> {
   return viewOf(items);
 }
 
-function statusResponse(): StatusResponse {
+function statusResponse(remembered = false): StatusResponse {
   const bwReady = bitwarden?.isReady() ?? false;
   const kpReady = keepass?.isReady() ?? false;
   return {
@@ -470,6 +480,7 @@ function statusResponse(): StatusResponse {
     defaultFillSource: settings.defaultFillSource ?? 'bitwarden',
     singleSourceOnly: settings.singleSourceOnly === true,
     dedupeDuplicates: settings.dedupeDuplicates === true,
+    bitwardenRemembered: remembered,
     defaultSaveSource: settings.defaultSaveSource ?? 'bitwarden',
   };
 }
@@ -567,6 +578,33 @@ function twoFactorOptions(error: TwoFactorRequiredError): readonly TwoFactorOpti
 }
 
 const DEVICE_ID_KEY = 'bitwardenDeviceId';
+/** 「记住登录」材料（DEC-012）：两样都由主密码派生密钥加密，可落盘 */
+const REMEMBERED_KEY = 'bitwardenRemembered';
+
+function isRemembered(value: unknown): value is BitwardenRemembered {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.protectedKey === 'string' &&
+    candidate.protectedKey.length > 0 &&
+    typeof candidate.refreshTokenEnc === 'string' &&
+    candidate.refreshTokenEnc.length > 0
+  );
+}
+
+async function readRemembered(): Promise<BitwardenRemembered | null> {
+  const stored = await chrome.storage.local.get([REMEMBERED_KEY]);
+  const value = stored[REMEMBERED_KEY];
+  return isRemembered(value) ? value : null;
+}
+
+async function writeRemembered(value: BitwardenRemembered | null): Promise<void> {
+  if (value === null) {
+    await chrome.storage.local.remove([REMEMBERED_KEY]);
+    return;
+  }
+  await chrome.storage.local.set({ [REMEMBERED_KEY]: value });
+}
 
 /**
  * 设备标识必须稳定：官方客户端在登录与每次刷新都复用同一个值。
@@ -602,6 +640,33 @@ function bitwardenDeviceType(): string {
 let pendingBitwardenLogin: PendingBitwardenLogin | null = null;
 const PENDING_LOGIN_TTL_MS = 5 * 60 * 1000;
 
+/** 登录 / 解锁成功后的统一收尾：会话快照进内存、记住登录落盘、锁定计时复位 */
+async function finalizeUnlock(): Promise<void> {
+  const snapshot = bitwarden?.exportSession() ?? null;
+  if (snapshot !== null) {
+    await chrome.storage.session.set({ bitwardenSession: snapshot });
+  }
+  const remembered = bitwarden?.exportRemembered() ?? null;
+  if (remembered !== null) {
+    await writeRemembered(remembered);
+  }
+  lockManager?.handle('UNLOCK');
+  await persistLock(true);
+  pendingBitwardenLogin = null;
+}
+
+/**
+ * 按锁定动作收尾：锁定只清内存会话；动作是「退出登录」时连记住的登录一起清掉。
+ */
+async function applyLock(auto: boolean): Promise<void> {
+  bitwarden?.lock();
+  pendingBitwardenLogin = null;
+  await chrome.storage.session.remove(['bitwardenSession']);
+  if (auto && (settings.lockPolicy?.vaultTimeoutAction ?? 'lock') === 'logout') {
+    await writeRemembered(null);
+  }
+}
+
 async function handleUnlock(message: {
   readonly masterPassword?: string;
   readonly twoFactorCode?: string;
@@ -634,6 +699,26 @@ async function handleUnlock(message: {
   if (masterPassword === undefined || masterPassword.length === 0) {
     return { ok: false, code: ERROR_CODES.INVALID_CREDENTIALS, needPassword: true };
   }
+  // 记住登录：主密码对得上就直接解锁，免 2FA、免密码授权（DEC-012）
+  const remembered = await readRemembered();
+  if (remembered !== null) {
+    try {
+      bitwarden = createBitwardenAdapter({
+        serverUrl,
+        mode: settings.mode ?? 'bitwarden.cloud',
+        email: settings.email,
+        deviceId: await bitwardenDeviceId(),
+        deviceType: bitwardenDeviceType(),
+      });
+      await bitwarden.unlockRemembered(remembered, masterPassword);
+      await finalizeUnlock();
+      return { ok: true };
+    } catch (error) {
+      // 主密码不符或 refresh token 已失效：回落到完整登录
+      logWarn('background.unlock.remembered.failed', { code: toErrorCode(error) });
+      bitwarden = null;
+    }
+  }
   try {
     bitwarden = createBitwardenAdapter({
       serverUrl,
@@ -649,13 +734,7 @@ async function handleUnlock(message: {
       ...(message.twoFactorRemember === true ? { twoFactorRemember: true } : {}),
     });
     await bitwarden.login();
-    const snapshot = bitwarden.exportSession();
-    if (snapshot) {
-      await chrome.storage.session.set({ bitwardenSession: snapshot });
-    }
-    lockManager?.handle('UNLOCK');
-    await persistLock(true);
-    pendingBitwardenLogin = null;
+    await finalizeUnlock();
     return { ok: true };
   } catch (error) {
     const code = toErrorCode(error);
@@ -1229,7 +1308,7 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           // 只做内存态会话读取；Native Messaging 握手异步预热，完成后由 STATUS_CHANGED 通知 UI
           await restoreBitwardenSession();
           warmKeepass();
-          sendResponse(statusResponse());
+          sendResponse(statusResponse((await readRemembered()) !== null));
           break;
         case MSG.UNLOCK:
           sendResponse(await handleUnlock(raw));
@@ -1240,11 +1319,13 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           sendResponse({ ok: true });
           break;
         case MSG.LOCK:
-          bitwarden?.lock();
-          pendingBitwardenLogin = null;
-          await chrome.storage.session.remove(['bitwardenSession']);
+          await applyLock(false);
           lockManager?.handle('LOCK');
           await persistLock(true);
+          sendResponse({ ok: true });
+          break;
+        case MSG.FORGET_LOGIN:
+          await writeRemembered(null);
           sendResponse({ ok: true });
           break;
         case MSG.SEARCH:
@@ -1439,6 +1520,8 @@ try {
     if (lockManager === null) return;
     if (windowId === chrome.windows.WINDOW_ID_NONE) lockManager.enterBackground();
     else lockManager.handle('RESUME');
+    // 「立即」解锁时长：失焦即锁，必须马上清掉内存会话
+    if (lockManager.getState() === 'locked') void applyLock(true);
     void persistLock(true);
   });
 } catch (error) {

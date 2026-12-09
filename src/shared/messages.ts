@@ -26,6 +26,8 @@ export const MSG = {
   STATUS_CHANGED: 'vaultix:status-changed',
   UNLOCK: 'vaultix:unlock',
   LOCK: 'vaultix:lock',
+  /** 清除「记住登录」材料：下次必须完整登录（含 2FA） */
+  FORGET_LOGIN: 'vaultix:forget-login',
   SET_DEFAULT_SOURCE: 'vaultix:set-default-source',
   ASSOCIATE: 'vaultix:associate',
   /** 用户在设置页手动触发 KeePassXC 重连（强制跳过预热冷却） */
@@ -150,6 +152,10 @@ export interface LockMessage {
   readonly type: typeof MSG.LOCK;
 }
 
+export interface ForgetLoginMessage {
+  readonly type: typeof MSG.FORGET_LOGIN;
+}
+
 /** 首页切换默认填充库：选中库优先，另一库兜底。 */
 export interface SetDefaultSourceMessage {
   readonly type: typeof MSG.SET_DEFAULT_SOURCE;
@@ -262,6 +268,7 @@ export type RuntimeMessage =
   | ReloadSettingsMessage
   | UnlockMessage
   | LockMessage
+  | ForgetLoginMessage
   | SetDefaultSourceMessage
   | AssociateMessage
   | ReconnectKeePassMessage
@@ -296,6 +303,8 @@ export interface StatusResponse {
   readonly singleSourceOnly: boolean;
   /** 同一站点 + 同一账号只保留一条（默认库优先） */
   readonly dedupeDuplicates: boolean;
+  /** 是否已记住登录：重启后只需主密码解锁，免 2FA 与完整登录 */
+  readonly bitwardenRemembered: boolean;
 }
 
 export interface PageSuggestionsResponse extends SearchView {

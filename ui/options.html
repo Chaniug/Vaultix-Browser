@@ -124,6 +124,7 @@
           <div class="inline-row">
             <button id="bw-login" class="primary-btn" type="button">登录并解锁凭证库</button>
             <button id="sync-now" class="ghost-btn" type="button">立即同步</button>
+            <button id="forget-login" class="ghost-btn" type="button">清除已保存的登录</button>
             <span id="bw-login-status" class="hint"></span>
             <span id="sync-status" class="hint"></span>
           </div>
@@ -339,34 +340,27 @@
         </div>
         <div class="card-body grid-2">
           <label class="field">
-            <span>后台锁定</span>
-            <select id="background-lock">
-              <option value="300000">5 分钟</option>
-              <option value="900000">15 分钟</option>
-              <option value="1800000">30 分钟</option>
-              <option value="3600000">1 小时</option>
-              <option value="7200000">2 小时</option>
+            <span>解锁时长 <em>多久无操作后自动上锁</em></span>
+            <select id="vault-timeout">
+              <option value="0">立即（窗口失焦即锁）</option>
+              <option value="1">1 分钟</option>
+              <option value="5">5 分钟</option>
+              <option value="15">15 分钟</option>
+              <option value="30">30 分钟</option>
+              <option value="60">1 小时</option>
+              <option value="240">4 小时</option>
+              <option value="480">8 小时</option>
+              <option value="onRestart">关闭浏览器时</option>
+              <option value="onSleep">电脑休眠 / 锁屏时</option>
               <option value="never">从不</option>
             </select>
           </label>
           <label class="field">
-            <span>空闲锁定</span>
-            <select id="idle-lock">
-              <option value="300000">5 分钟</option>
-              <option value="900000">15 分钟</option>
-              <option value="1800000">30 分钟</option>
-              <option value="3600000">1 小时</option>
-              <option value="7200000">2 小时</option>
-              <option value="never">从不</option>
+            <span>超时动作</span>
+            <select id="vault-timeout-action">
+              <option value="lock">锁定（保留记住的登录）</option>
+              <option value="logout">退出登录（清除记住的登录）</option>
             </select>
-          </label>
-          <label class="switch-row">
-            <input id="lock-on-blur" type="checkbox" checked />
-            <span>窗口失焦后开始后台计时</span>
-          </label>
-          <label class="switch-row">
-            <input id="lock-on-sleep" type="checkbox" checked />
-            <span>休眠 / 系统锁屏后锁定 <small>按单调时钟跳变判定</small></span>
           </label>
           <label class="field" style="grid-column: 1 / -1">
             <span>默认保存目标</span>

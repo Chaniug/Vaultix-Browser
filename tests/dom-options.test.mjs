@@ -23,15 +23,13 @@ test('分组导航的每个锚点都能找到对应区块', () => {
   }
 });
 
-test('锁定档位含 1 小时 / 2 小时 / 从不，且说明重启仍需解锁', () => {
+test('解锁时长含分钟档与「关闭浏览器 / 休眠 / 从不」，并说明重启仍需解锁', () => {
   const doc = new JSDOM(html).window.document;
-  for (const id of ['background-lock', 'idle-lock']) {
-    const select = doc.getElementById(id);
-    assert.ok(select, `缺少 ${id}`);
-    const values = [...select.querySelectorAll('option')].map((option) => option.value);
-    assert.ok(values.includes('3600000'));
-    assert.ok(values.includes('7200000'));
-    assert.ok(values.includes('never'));
+  const select = doc.getElementById('vault-timeout');
+  assert.ok(select, '缺少 vault-timeout');
+  const values = [...select.querySelectorAll('option')].map((option) => option.value);
+  for (const expected of ['0', '1', '60', '480', 'onRestart', 'onSleep', 'never']) {
+    assert.ok(values.includes(expected), `缺少档位 ${expected}`);
   }
   assert.match(doc.body.textContent, /重启.*仍需重新解锁/);
 });
@@ -91,6 +89,18 @@ test('Bitwarden 卡片内就有登录入口，且验证码行默认隐藏', () =
   assert.equal(card?.querySelector('#bw-two-factor-row')?.hasAttribute('hidden'), true);
   assert.equal(card?.querySelector('#bw-provider-row')?.hasAttribute('hidden'), true);
   assert.ok(card?.querySelector('#server-url-hint'));
+});
+
+test('锁定卡片改用官方式「解锁时长 + 超时动作」，并提供清除记住登录的入口', () => {
+  const doc = new JSDOM(html).window.document;
+  const timeout = doc.getElementById('vault-timeout');
+  assert.ok(timeout);
+  const values = [...timeout.querySelectorAll('option')].map((option) => option.value);
+  for (const expected of ['0', '15', '60', 'onRestart', 'onSleep', 'never']) {
+    assert.ok(values.includes(expected), `缺少选项 ${expected}`);
+  }
+  assert.ok(doc.getElementById('vault-timeout-action'));
+  assert.ok(doc.getElementById('forget-login'));
 });
 
 test('填充来源卡片：默认库下拉 + 去重与单库两个开关', () => {

@@ -9,7 +9,19 @@
 export type LockState = 'locked' | 'unlocked' | 'suspended';
 export type LockEvent = 'UNLOCK' | 'LOCK' | 'SUSPEND' | 'RESUME' | 'ACTIVITY';
 
+/** 解锁时长：分钟数（0 = 立即）或具名值，语义与官方 VaultTimeout 对齐 */
+export type VaultTimeout = number | 'never' | 'onRestart' | 'onSleep' | 'onLocked';
+export type VaultTimeoutAction = 'lock' | 'logout';
+
 export interface LockPolicy {
+  /**
+   * 解锁时长（对齐官方 VaultTimeout 语义）：
+   * 分钟数（0 = 窗口失焦即锁）或 'never' / 'onRestart' / 'onSleep' / 'onLocked'。
+   * 缺省时回落到下面的旧字段，保证旧配置继续生效。
+   */
+  readonly vaultTimeout?: VaultTimeout;
+  /** 超时后锁定（保留记住的登录）还是退出登录（清掉记住的登录） */
+  readonly vaultTimeoutAction?: VaultTimeoutAction;
   /** 进入后台多久后锁定，默认 5 分钟 */
   readonly backgroundLockMs: number;
   /** 无操作多久后锁定，默认 15 分钟 */
@@ -107,6 +119,11 @@ export class LockManager {
 
   /** 进入后台（例如浏览器窗口失焦）；用户关闭该事件时不开始计时 */
   enterBackground(): void {
+    // 「立即」：窗口一失焦就锁，不等计时
+    if (this.policy.vaultTimeout === 0) {
+      if (this.state === 'unlocked') this.handle('LOCK');
+      return;
+    }
     if (this.policy.lockOnWindowBlur === false) return;
     if (this.state === 'unlocked') this.backgroundSince = this.now();
   }
@@ -117,11 +134,27 @@ export class LockManager {
     const at = this.now();
     const wallDelta = at - this.lastActivity;
     const monotonicDelta = this.monotonicNow() - this.lastMonotonic;
-    if (
-      this.policy.lockOnSleep !== false &&
-      wallDelta >= SLEEP_JUMP_MS &&
-      wallDelta - monotonicDelta >= SLEEP_JUMP_MS / 2
-    ) {
+    const sleepJump = wallDelta >= SLEEP_JUMP_MS && wallDelta - monotonicDelta >= SLEEP_JUMP_MS / 2;
+    const timeout = this.policy.vaultTimeout;
+
+    if (timeout !== undefined) {
+      // 新模型：单一解锁时长决定一切
+      if (timeout === 'never' || timeout === 'onRestart') return this.state;
+      if (timeout === 'onSleep' || timeout === 'onLocked') {
+        return sleepJump ? this.handle('LOCK') : this.state;
+      }
+      // 分钟数：0 由 enterBackground 处理，这里只管 > 0
+      if (
+        typeof timeout === 'number' &&
+        timeout > 0 &&
+        at - this.lastActivity >= timeout * 60_000
+      ) {
+        return this.handle('LOCK');
+      }
+      return this.state;
+    }
+
+    if (this.policy.lockOnSleep !== false && sleepJump) {
       return this.handle('LOCK');
     }
     if (

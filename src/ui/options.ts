@@ -120,17 +120,8 @@ async function load(): Promise<void> {
   // 锁定时长以 lockPolicy 为准：保存时写入的就是这个键
   if (typeof stored.lockPolicy === 'object' && stored.lockPolicy !== null) {
     const policy = stored.lockPolicy as Record<string, unknown>;
-    if (typeof policy.backgroundLockMs === 'number') {
-      setValue(
-        'background-lock',
-        policy.backgroundLockNever === true ? 'never' : String(policy.backgroundLockMs),
-      );
-    }
-    if (typeof policy.idleLockMs === 'number') {
-      setValue('idle-lock', policy.idleLockNever === true ? 'never' : String(policy.idleLockMs));
-    }
-    setChecked('lock-on-blur', policy.lockOnWindowBlur !== false);
-    setChecked('lock-on-sleep', policy.lockOnSleep !== false);
+    setValue('vault-timeout', deriveVaultTimeout(policy));
+    setValue('vault-timeout-action', policy.vaultTimeoutAction === 'logout' ? 'logout' : 'lock');
   }
   if (stored.defaultSaveSource === 'bitwarden' || stored.defaultSaveSource === 'keepassxc') {
     setValue('default-save-source', stored.defaultSaveSource);
@@ -166,21 +157,60 @@ function toast(text: string, error = false): void {
   }, 2600);
 }
 
-/** 下拉框值：never = 关闭计时自动锁；其余是毫秒数 */
-function lockSetting(
-  id: string,
-  fallbackMs: number,
-): { readonly ms: number; readonly never: boolean } {
-  const raw = valueOf(id);
-  if (raw === 'never') return { ms: fallbackMs, never: true };
-  const parsed = Number(raw);
-  return { ms: Number.isFinite(parsed) && parsed > 0 ? parsed : fallbackMs, never: false };
+/** 读旧配置时把老的「后台 / 空闲」两个计时器折算成单一解锁时长 */
+function deriveVaultTimeout(policy: Record<string, unknown>): string {
+  const timeout = policy.vaultTimeout;
+  if (
+    typeof timeout === 'number' ||
+    timeout === 'never' ||
+    timeout === 'onRestart' ||
+    timeout === 'onSleep' ||
+    timeout === 'onLocked'
+  ) {
+    return String(timeout);
+  }
+  if (policy.idleLockNever === true || policy.backgroundLockNever === true) return 'never';
+  const ms = typeof policy.idleLockMs === 'number' ? policy.idleLockMs : 15 * 60_000;
+  return String(Math.max(1, Math.round(ms / 60_000)));
+}
+
+/** 保存时把解锁时长同时写回旧字段，避免旧版本读不到策略 */
+function legacyLockFields(timeout: string): {
+  backgroundLockMs: number;
+  idleLockMs: number;
+  backgroundLockNever: boolean;
+  idleLockNever: boolean;
+  lockOnWindowBlur: boolean;
+  lockOnSleep: boolean;
+} {
+  const minutes = Number(timeout);
+  if (Number.isFinite(minutes) && minutes > 0) {
+    const ms = minutes * 60_000;
+    return {
+      backgroundLockMs: ms,
+      idleLockMs: ms,
+      backgroundLockNever: false,
+      idleLockNever: false,
+      lockOnWindowBlur: true,
+      lockOnSleep: true,
+    };
+  }
+  // 立即 / 关闭浏览器时 / 休眠时 / 从不：运行期不靠计时器自动锁
+  return {
+    backgroundLockMs: 5 * 60_000,
+    idleLockMs: 15 * 60_000,
+    backgroundLockNever: true,
+    idleLockNever: true,
+    lockOnWindowBlur: timeout === '0',
+    lockOnSleep: timeout === 'onSleep' || timeout === 'onLocked',
+  };
 }
 
 async function save(): Promise<void> {
   const mode = valueOf('mode') === 'vaultwarden' ? 'vaultwarden' : 'bitwarden.cloud';
-  const background = lockSetting('background-lock', 5 * 60_000);
-  const idle = lockSetting('idle-lock', 15 * 60_000);
+  const vaultTimeoutRaw = valueOf('vault-timeout');
+  const vaultTimeout = /^\d+$/.test(vaultTimeoutRaw) ? Number(vaultTimeoutRaw) : vaultTimeoutRaw;
+  const legacy = legacyLockFields(vaultTimeoutRaw);
   const theme = valueOf('theme');
   // 自建才需要服务地址；官方云固定用官方域名，避免空地址让登录直接失败
   const serverUrl =
@@ -206,12 +236,9 @@ async function save(): Promise<void> {
       dedupeDuplicates: checkedOf('dedupe-duplicates'),
       defaultSaveSource: valueOf('default-save-source') === 'keepassxc' ? 'keepassxc' : 'bitwarden',
       lockPolicy: {
-        backgroundLockMs: background.ms,
-        idleLockMs: idle.ms,
-        backgroundLockNever: background.never,
-        idleLockNever: idle.never,
-        lockOnWindowBlur: checkedOf('lock-on-blur'),
-        lockOnSleep: checkedOf('lock-on-sleep'),
+        vaultTimeout,
+        vaultTimeoutAction: valueOf('vault-timeout-action') === 'logout' ? 'logout' : 'lock',
+        ...legacy,
       },
       autoFillOnLoad: checkedOf('auto-fill-on-load'),
       blockedDomains: parseDomains('blocked-domains'),
@@ -533,8 +560,15 @@ async function pollBitwardenStatus(): Promise<void> {
   }
   if (bwStep === 'unlocked') {
     setBitwardenStep('password');
-    byId('bw-login-status').textContent =
-      '会话已按锁定策略自动锁定，请重新输入主密码（策略见「锁定与保存」）';
+    byId('bw-login-status').textContent = status.bitwardenRemembered
+      ? '会话已按锁定策略自动锁定：输入主密码即可解锁（无需两步验证）'
+      : '会话已按锁定策略自动锁定，请重新输入主密码（策略见「锁定与保存」）';
+    return;
+  }
+  if (bwStep === 'password' && byId('bw-login-status').textContent === '') {
+    byId('bw-login-status').textContent = status.bitwardenRemembered
+      ? '已记住登录：输入主密码即可解锁，无需两步验证'
+      : '';
   }
 }
 
@@ -672,7 +706,8 @@ async function bitwardenLogin(): Promise<void> {
   }
   setBitwardenStep('unlocked');
   (byId('bw-two-factor') as HTMLInputElement).value = '';
-  status.textContent = '✓ 已登录并解锁（会话会按「锁定与保存」里的策略自动上锁）';
+  status.textContent =
+    '✓ 已登录并解锁（已记住登录：重启后只需主密码；会话会按「锁定与保存」的策略自动上锁）';
   byId('sync-status').textContent = '';
 }
 
@@ -705,6 +740,13 @@ for (const id of ['default-fill-source', 'single-source-only', 'dedupe-duplicate
     })();
   });
 }
+
+byId('forget-login').addEventListener('click', () => {
+  void (async () => {
+    await chrome.runtime.sendMessage({ type: MSG.FORGET_LOGIN });
+    byId('bw-login-status').textContent = '已清除记住的登录：下次需要完整登录（含两步验证）';
+  })();
+});
 
 byId('server-url').addEventListener('change', () => {
   const normalized = normalizeServerUrl(valueOf('server-url'));

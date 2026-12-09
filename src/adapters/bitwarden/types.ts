@@ -33,6 +33,17 @@ export interface BitwardenConfig {
   readonly timeoutMs?: number;
 }
 
+/**
+ * 可落盘的「记住登录」材料（DEC-012）。
+ * 两样都由主密码派生出的拉伸密钥加密，磁盘被抄走也解不开；不含明文凭证与解密后的库密钥。
+ */
+export interface BitwardenRemembered {
+  /** 服务端下发的受保护用户密钥（本身即主密码加密的 EncString） */
+  readonly protectedKey: string;
+  /** refresh token，用拉伸主密钥做 AES-256-CBC + HMAC 加密后的 EncString */
+  readonly refreshTokenEnc: string;
+}
+
 export interface BitwardenEndpoints {
   readonly apiBase: string;
   readonly identityBase: string;
