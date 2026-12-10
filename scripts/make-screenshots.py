@@ -25,8 +25,11 @@ window.chrome = {
     sendMessage: async (m) => {
       switch (m.type) {
         case 'vaultix:status':
-          return { state: 'unlocked', bitwardenReady: true, keepassReady: false,
-                   needsAssociation: false, canWrite: true, defaultSaveSource: 'bitwarden' };
+          return { state: 'unlocked', bitwardenReady: true, bitwardenConfigured: true,
+                   keepassReady: true, keepassConfigured: true, needsAssociation: false,
+                   canWrite: true, anyReady: true, defaultFillSource: 'bitwarden',
+                   defaultSaveSource: 'bitwarden', singleSourceOnly: false,
+                   dedupeDuplicates: false, bitwardenRemembered: false };
         case 'vaultix:search':
           return { ambiguous: false, items: [
             { id: '1', source: 'bitwarden', name: 'GitHub · 工作账号',
@@ -48,15 +51,17 @@ window.chrome = {
           return { ok: true };
       }
     },
-    openOptionsPage: async () => {}
+    openOptionsPage: async () => {},
+    onMessage: { addListener: () => {} }
   },
+  permissions: { request: async () => true, remove: async () => true, contains: async () => false },
   tabs: { query: async () => [{ url: 'https://github.com/login', title: 'GitHub' }] },
   storage: {
     local: {
       get: async () => ({
         mode: 'bitwarden.cloud', email: 'alice@example.com',
         serverUrl: '', backgroundLockMs: 300000, idleLockMs: 900000,
-        defaultSaveSource: 'bitwarden'
+        defaultSaveSource: 'bitwarden', autoFillOnLoad: true, theme: 'light'
       }),
       set: async () => {}
     }
@@ -73,13 +78,13 @@ POPUP_STAGE_CSS = """
     background: radial-gradient(900px 600px at 78% 45%, #1a2b46 0%, #0b101c 68%);
   }
   .popup-shell {
-    width: 358px; max-height: 640px; border: 1px solid #34405a;
+    width: 380px; max-height: 720px; border: 1px solid #34405a;
     border-radius: 18px; box-shadow: 0 30px 90px rgba(0,0,0,.65);
     transform: translate(200px, 0);
   }
   .stage-copy { position: absolute; left: 88px; top: 196px; max-width: 470px; }
   .stage-copy .eyebrow { color: #5ee3be; font-size: 13px; letter-spacing: 3px; font-weight: 700; }
-  .stage-copy h1 { margin: 16px 0 12px; font-size: 46px; line-height: 1.12; letter-spacing: -1px; }
+  .stage-copy h1 { margin: 16px 0 12px; color: #f4f7ff; font-size: 46px; line-height: 1.12; letter-spacing: -1px; }
   .stage-copy p { margin: 0 0 28px; color: #9aa7bf; font-size: 17px; line-height: 1.7; }
   .stage-copy li { margin: 12px 0; color: #d7dfec; font-size: 15px; list-style: none; }
   .stage-copy li::before { content: '→'; color: #5ee3be; margin-right: 12px; font-weight: 700; }
@@ -121,6 +126,7 @@ def make_preview(
 ) -> Path:
     html = source.read_text(encoding="utf-8")
     html = html.replace('href="shared.css"', 'href="/dist/ui/shared.css"')
+    html = html.replace('href="modern.css"', 'href="/dist/ui/modern.css"')
     html = html.replace('src="popup.js"', 'src="/dist/ui/popup.js"')
     html = html.replace('src="options.js"', 'src="/dist/ui/options.js"')
     html = html.replace("</head>", f"{css}</head>")
@@ -142,6 +148,7 @@ def shoot(url: str, out: Path, width: int = 1280, height: int = 800) -> None:
             "--disable-dev-shm-usage",
             "--hide-scrollbars",
             "--force-device-scale-factor=1",
+            "--virtual-time-budget=2500",
             f"--window-size={width},{height}",
             f"--screenshot={out}",
             url,

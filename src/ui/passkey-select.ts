@@ -37,33 +37,42 @@ function decide(candidateId: string | null): void {
 }
 
 function renderCandidate(candidate: PasskeyCandidateView): HTMLElement {
-  const row = document.createElement('article');
-  row.className = 'cred-card';
-  row.setAttribute('role', 'button');
-  row.tabIndex = 0;
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'candidate-card';
 
-  const head = document.createElement('div');
-  head.className = 'cred-head';
-  const meta = document.createElement('div');
-  meta.className = 'cred-meta';
+  const mark = document.createElement('span');
+  mark.className = 'site-mark';
+  mark.textContent = (candidate.name.trim().charAt(0) || '?').toUpperCase();
+  mark.setAttribute('aria-hidden', 'true');
+
+  const meta = document.createElement('span');
+  meta.className = 'candidate-meta';
   const title = document.createElement('strong');
   title.textContent = candidate.name;
-  const subtitle = document.createElement('span');
+  const subtitle = document.createElement('small');
   subtitle.textContent = candidate.username.length > 0 ? candidate.username : candidate.rpId;
   meta.append(title, subtitle);
-  head.append(meta);
-  row.append(head);
+
+  const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  chevron.setAttribute('class', 'candidate-chevron');
+  chevron.setAttribute('viewBox', '0 0 24 24');
+  chevron.setAttribute('fill', 'none');
+  chevron.setAttribute('stroke', 'currentColor');
+  chevron.setAttribute('stroke-width', '2');
+  chevron.setAttribute('stroke-linecap', 'round');
+  chevron.setAttribute('stroke-linejoin', 'round');
+  chevron.setAttribute('aria-hidden', 'true');
+  const chevronPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  chevronPath.setAttribute('d', 'M9 18l6-6-6-6');
+  chevron.append(chevronPath);
+
+  row.append(mark, meta, chevron);
 
   const choose = (): void => {
     decide(candidate.id);
   };
   row.addEventListener('click', choose);
-  row.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      choose();
-    }
-  });
   return row;
 }
 
