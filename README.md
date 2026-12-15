@@ -5,7 +5,7 @@
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Manifest](https://img.shields.io/badge/Manifest-V3-orange.svg)](https://developer.chrome.com/docs/extensions/develop/migrate/what-is-mv3)
-[![Status](https://img.shields.io/badge/Status-P6%20完成-brightgreen.svg)](#路线图)
+[![Status](https://img.shields.io/badge/Status-P7%20完成-brightgreen.svg)](#路线图)
 
 ---
 
@@ -60,6 +60,7 @@ Vaultix 管住了手机，但网页登录仍要依赖别的插件。本项目把
 | P4 | 写回凭证（Bitwarden Cipher / KeePassRPC set-login）+ 保存提示，DEC-010 | ✅ 完成 |
 | P5 | 页面内填充浮层、KeePassXC 通行密钥、键盘快捷键与右键菜单 | ✅ 完成 |
 | P6 | Bitwarden 登录完善（2FA/刷新）、保存写回保真、默认填充引导、Bitwarden 通行密钥（实验性） | ✅ 完成 |
+| P7 | Bitwarden 条目查看 / 编辑（DEC-014，方案 A · Popup 内下钻） | ✅ 完成 |
 
 ## 本地开发
 

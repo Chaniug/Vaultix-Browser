@@ -44,6 +44,17 @@
 原样透传。Bitwarden 的 `PUT` 是全量替换，直接重建 body 会静默丢失这些数据。
 URI 选择按「完整 URL > 同 host > 同注册域」打分，复用原文匹配策略；服务端只读字段不回传。
 
+## 2.6 条目查看 / 编辑（DEC-014）
+
+- `getItem(id)`：`withSessionRetry`（401 且有 refresh token 时强制刷新并重试一次）→ `GET /api/ciphers/{id}`
+  （**不复用 60 秒列表缓存**）→ 软删除返回 null → `toCredentialItem` 解密；失败收敛 `logWarn` + null。
+- `updateItem(id, patch)`：先 GET 服务端最新 Cipher 作底稿，仅重加密 `patch` 中出现的字段
+  （name / username / password / totp / notes / uris），其余字段（fields / folderId / organizationId /
+  fido2Credentials / autofillOnPageLoad / 其他 URI 元数据）原样透传；剔除服务端只读字段后 PUT；
+  成功后 `cache = null`，失败不动缓存并返回 `ok:false`。
+- `notes` / `totp` 传 null 清空（空串亦按 null）；`uris` 整体替换并映射 match（domain=0 … never=5，缺省 null）。
+- 能力声明 `capabilities.manage = true`；详细契约与安全边界见 `09-条目查看与编辑.md`。
+
 ## 3. 条目映射与 URI 匹配
 
 `Cipher` → `CredentialItem`：id / name / username / password / totp / notes / fields / uris。

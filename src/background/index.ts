@@ -4,6 +4,8 @@
  *
  * 统一填充服务在这里：popup 按钮与页面内浮层都只发「来源 + 条目 + 字段」，
  * 真实的用户名 / 密码 / 即时验证码只在这一处取出，UI 层不持有明文。
+ * 例外是「查看 / 编辑条目」（DEC-014）：扩展页显式请求详情时按需回传明文，
+ * 仅存在于内存，关闭详情 / 锁定即释放（S-1 不放宽）。
  */
 import { searchAcrossBackends } from '../core/merger.js';
 import { isDomainListed } from '../core/domain-rules.js';
@@ -27,6 +29,7 @@ import {
 import { DEFAULT_LOCK_POLICY, isLockSnapshot, LockManager } from '../core/lock-manager.js';
 import type { LockPolicy } from '../core/lock-manager.js';
 import { coerceDraft, decideSaveAction } from '../core/save.js';
+import { coercePatch, toItemDetail } from '../core/detail.js';
 import { toSearchView, type SearchView } from '../core/suggest.js';
 import { applySourceFilter } from '../core/dedupe.js';
 import type {
@@ -34,6 +37,7 @@ import type {
   BackendSource,
   CredentialDraft,
   CredentialItem,
+  ItemDetail,
   SaveResult,
   UriMatchType,
 } from '../core/types.js';
@@ -463,6 +467,47 @@ async function handleListAll(): Promise<SearchView> {
   return viewOf(items);
 }
 
+/** 详情 / 编辑只接受扩展页（popup / 设置页 / 扩展内标签页），内容脚本不可调用（DEC-014） */
+function isExtensionPage(sender: ChromeMessageSender): boolean {
+  return typeof sender.url === 'string' && sender.url.startsWith('chrome-extension://');
+}
+
+/** 单条详情：按来源找支持 manage 的适配器，实时解密后收敛为 ItemDetail（失败返回 null） */
+async function handleGetItem(
+  raw: unknown,
+  sender: ChromeMessageSender,
+): Promise<ItemDetail | null> {
+  if (!isExtensionPage(sender) || typeof raw !== 'object' || raw === null) return null;
+  const candidate = raw as Record<string, unknown>;
+  const source = asSource(candidate.source);
+  const id = typeof candidate.id === 'string' ? candidate.id : '';
+  if (source === null || id.length === 0) return null;
+  const adapters = await ensureAdapters();
+  const adapter = adapters.find((item) => item.source === source && item.capabilities.manage);
+  if (adapter === undefined) return null;
+  const item = await adapter.getItem(id);
+  return item === null ? null : toItemDetail(item);
+}
+
+/** 局部更新：校验补丁后转交适配器；无效请求 / 无权限返回 null（UI 视为失败） */
+async function handleUpdateItem(
+  raw: unknown,
+  sender: ChromeMessageSender,
+): Promise<SaveResult | null> {
+  if (!isExtensionPage(sender) || typeof raw !== 'object' || raw === null) return null;
+  const candidate = raw as Record<string, unknown>;
+  const source = asSource(candidate.source);
+  const id = typeof candidate.id === 'string' ? candidate.id : '';
+  const patch = coercePatch(candidate.patch);
+  if (source === null || id.length === 0 || patch === null) return null;
+  const adapters = await ensureAdapters();
+  const adapter = adapters.find(
+    (item) => item.source === source && item.capabilities.manage && item.capabilities.write,
+  );
+  if (adapter === undefined) return null;
+  return adapter.updateItem(id, patch);
+}
+
 function statusResponse(remembered = false): StatusResponse {
   const bwReady = bitwarden?.isReady() ?? false;
   const kpReady = keepass?.isReady() ?? false;
@@ -482,6 +527,14 @@ function statusResponse(remembered = false): StatusResponse {
     dedupeDuplicates: settings.dedupeDuplicates === true,
     bitwardenRemembered: remembered,
     defaultSaveSource: settings.defaultSaveSource ?? 'bitwarden',
+    manageSources: [
+      ...(bitwarden?.isReady() === true && bitwarden.capabilities.manage
+        ? (['bitwarden'] as const)
+        : []),
+      ...(keepass?.isReady() === true && keepass.capabilities.manage
+        ? (['keepassxc'] as const)
+        : []),
+    ],
   };
 }
 
@@ -1333,6 +1386,12 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           break;
         case MSG.LIST_ALL:
           sendResponse(await handleListAll());
+          break;
+        case MSG.GET_ITEM:
+          sendResponse(await handleGetItem(raw, sender));
+          break;
+        case MSG.UPDATE_ITEM:
+          sendResponse(await handleUpdateItem(raw, sender));
           break;
         case MSG.PAGE_SUGGESTIONS:
           sendResponse(await handlePageSuggestions(raw, sender));

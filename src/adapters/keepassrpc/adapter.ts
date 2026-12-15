@@ -9,6 +9,7 @@ import type {
   BackendCapabilities,
   CredentialDraft,
   CredentialItem,
+  CredentialPatch,
   SaveResult,
   SearchQuery,
 } from '../../core/types.js';
@@ -51,6 +52,8 @@ const CAPABILITIES: BackendCapabilities = {
   customFields: false,
   uriMatching: false,
   write: true,
+  // 条目查看 / 编辑（DEC-014）首版仅 Bitwarden 提供
+  manage: false,
 };
 
 interface SessionState {
@@ -248,6 +251,16 @@ export class KeePassRpcAdapter implements BackendAdapter {
   listAll(): Promise<readonly CredentialItem[]> {
     // capabilities.listAll === false，按契约返回空数组（C-3）
     return Promise.resolve([]);
+  }
+
+  /** capabilities.manage === false：查看 / 编辑首版仅 Bitwarden，按契约返回 null */
+  getItem(_id: string): Promise<CredentialItem | null> {
+    return Promise.resolve(null);
+  }
+
+  /** capabilities.manage === false：按契约返回 ok:false，不抛异常 */
+  updateItem(_id: string, _patch: CredentialPatch): Promise<SaveResult> {
+    return Promise.resolve({ ok: false, source: 'keepassxc' });
   }
 
   /** 单独取 TOTP。失败返回 undefined，不抛异常。 */

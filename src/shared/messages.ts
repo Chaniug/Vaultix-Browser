@@ -3,13 +3,23 @@ import type { FillField, FillPlan } from '../core/fill.js';
 import type { PasskeyCandidateView } from '../core/passkey-selection.js';
 import type { SaveAction, SaveTarget } from '../core/save.js';
 import type { SearchView } from '../core/suggest.js';
-import type { BackendSource, CredentialDraft, SaveResult } from '../core/types.js';
+import type {
+  BackendSource,
+  CredentialDraft,
+  CredentialPatch,
+  ItemDetail,
+  SaveResult,
+} from '../core/types.js';
 import type { ErrorCode } from './errors.js';
 
 export const MSG = {
   SEARCH: 'vaultix:search',
   /** 全部条目视图：不经 URL 匹配，列出所有后端的条目 */
   LIST_ALL: 'vaultix:list-all',
+  /** 条目详情（DEC-014）：含明文，仅接受扩展页请求、只在内存回传 */
+  GET_ITEM: 'vaultix:get-item',
+  /** 局部编辑条目（DEC-014）：只带改动字段的补丁 */
+  UPDATE_ITEM: 'vaultix:update-item',
   /** 低层：把已解析好的填充计划交给内容脚本写入输入框（仅 background → content） */
   FILL: 'vaultix:fill',
   /** 统一填充服务：按「来源 + 条目 + 字段」填充（popup / content → background） */
@@ -54,6 +64,21 @@ export interface SearchMessage {
 
 export interface ListAllMessage {
   readonly type: typeof MSG.LIST_ALL;
+}
+
+/** 请求单条详情；UI 只报来源 + id（明文由后台按需取回，仅内存） */
+export interface GetItemMessage {
+  readonly type: typeof MSG.GET_ITEM;
+  readonly source: BackendSource;
+  readonly id: string;
+}
+
+/** 局部更新：patch 只含用户改动的字段，缺省字段由后台保留服务端最新值 */
+export interface UpdateItemMessage {
+  readonly type: typeof MSG.UPDATE_ITEM;
+  readonly source: BackendSource;
+  readonly id: string;
+  readonly patch: CredentialPatch;
 }
 
 export interface FillMessage {
@@ -259,6 +284,8 @@ export interface SaveDecisionMessage {
 export type RuntimeMessage =
   | SearchMessage
   | ListAllMessage
+  | GetItemMessage
+  | UpdateItemMessage
   | FillMessage
   | FillItemMessage
   | CopyItemMessage
@@ -299,6 +326,8 @@ export interface StatusResponse {
   readonly defaultFillSource: BackendSource;
   /** 默认保存目标，来自设置页 */
   readonly defaultSaveSource: BackendSource;
+  /** 支持查看 / 编辑已有条目的来源（DEC-014）；UI 据此显示详情 / 编辑入口 */
+  readonly manageSources: readonly BackendSource[];
   /** 只显示默认库的条目（另一库不参与候选） */
   readonly singleSourceOnly: boolean;
   /** 同一站点 + 同一账号只保留一条（默认库优先） */
@@ -333,6 +362,7 @@ export type MessageResponse =
   | StatusResponse
   | UnlockResponse
   | SaveResult
+  | ItemDetail
   | SaveCheckResponse
   | PendingSaveResponse
   | FillItemResponse
