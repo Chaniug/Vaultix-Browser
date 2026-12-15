@@ -19,6 +19,7 @@ function makeAdapter(source, items, { ready = true, throws = false } = {}) {
       customFields: false,
       uriMatching: false,
       write: false,
+      manage: false,
     },
     isReady: () => ready,
     search: async () => {
@@ -26,6 +27,8 @@ function makeAdapter(source, items, { ready = true, throws = false } = {}) {
       return items;
     },
     listAll: async () => [],
+    getItem: async () => null,
+    updateItem: async () => ({ ok: false, source }),
   };
 }
 

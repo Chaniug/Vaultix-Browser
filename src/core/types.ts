@@ -89,6 +89,8 @@ export interface BackendCapabilities {
   readonly uriMatching: boolean;
   /** 支持写操作（保存新凭证 / 更新）—— 首版均为 false，见章程 out of scope */
   readonly write: boolean;
+  /** 支持查看条目详情与局部编辑已有条目（DEC-014）；UI 据此显示查看 / 编辑入口 */
+  readonly manage: boolean;
 }
 
 /** 搜索请求。由内容脚本采集，经 background 传给适配器 */
@@ -131,6 +133,37 @@ export interface SaveResult {
 }
 
 /**
+ * 编辑已有条目的补丁（DEC-014）。只声明要修改的字段；缺省字段由适配器从服务端
+ * 最新条目原样保留（局部更新，不做整条覆盖）。notes / totp 传 null 表示清空；
+ * uris 为整体替换。明文字段仅内存态，禁止落盘（S-1）。
+ */
+export interface CredentialPatch {
+  readonly name?: string;
+  readonly username?: string;
+  readonly password?: string;
+  readonly totp?: string | null;
+  readonly notes?: string | null;
+  readonly uris?: readonly CredentialUri[];
+}
+
+/**
+ * 条目详情视图（查看 / 编辑用，DEC-014）。在 CredentialItem 基础上收敛掉 meta 等
+ * 后端特有余量（C-2），并把可选集合归一化为空数组 / 省略，方便 UI 稳定渲染。
+ * 含明文密码：只在扩展页内存中存在，关闭详情或锁定即释放（S-1）。
+ */
+export interface ItemDetail {
+  readonly id: string;
+  readonly source: BackendSource;
+  readonly name: string;
+  readonly username: string;
+  readonly password: string;
+  readonly totp?: string;
+  readonly uris: readonly CredentialUri[];
+  readonly customFields: readonly CustomField[];
+  readonly notes: string;
+}
+
+/**
  * 后端适配器接口 —— 双源一抽象的物理边界。
  *
  * 实现方：adapters/bitwarden 与 adapters/keepassrpc。
@@ -154,6 +187,18 @@ export interface BackendAdapter {
 
   /** 列出全部条目。能力不支持时返回空数组 */
   listAll(): Promise<readonly CredentialItem[]>;
+
+  /**
+   * 读取单条完整条目（查看 / 编辑用，DEC-014）。不存在 / 未就绪 / 解密失败返回 null，
+   * 不得向调用方抛异常；能力不支持时返回 null。
+   */
+  getItem(id: string): Promise<CredentialItem | null>;
+
+  /**
+   * 局部更新已有条目（DEC-014）：只改动 patch 中出现的字段，其余字段从服务端最新条目
+   * 原样透传；不得向调用方抛异常，失败返回 ok:false。
+   */
+  updateItem(id: string, patch: CredentialPatch): Promise<SaveResult>;
 
   /**
    * 写回凭证（P4 / DEC-010）。能力不支持时必须返回 ok:false，不得抛异常到调用方。

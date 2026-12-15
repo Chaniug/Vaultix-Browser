@@ -8,6 +8,7 @@ import type {
   BackendCapabilities,
   CredentialDraft,
   CredentialItem,
+  CredentialPatch,
   CredentialUri,
   CustomField,
   CustomFieldType,
@@ -50,6 +51,7 @@ const CAPABILITIES: BackendCapabilities = {
   customFields: true,
   uriMatching: true,
   write: true,
+  manage: true,
 };
 
 interface Session {
@@ -313,6 +315,60 @@ export class BitwardenAdapter implements BackendAdapter {
         code: toErrorCode(error),
       });
       return [];
+    }
+  }
+
+  /**
+   * 读取单条条目详情（DEC-014）：实时 GET 服务端最新 Cipher 再解密，
+   * 不读 60 秒列表缓存，保证编辑前看到的是最新值。任何失败收敛为 null。
+   */
+  async getItem(id: string): Promise<CredentialItem | null> {
+    if (!this.isReady() || typeof id !== 'string' || id.length === 0) return null;
+    try {
+      return await this.withSessionRetry(async (session) => {
+        const raw = await this.client.getCipher(session.token, id);
+        if (isDeletedCipher(raw)) return null;
+        return this.toCredentialItem(raw as unknown as Cipher, session.symmetricKey);
+      });
+    } catch (error) {
+      logWarn('bitwarden.getItem.failed', {
+        backend: 'bitwarden',
+        code: toErrorCode(error),
+      });
+      return null;
+    }
+  }
+
+  /**
+   * 局部更新已有条目（DEC-014）：先 GET 服务端最新 Cipher，只重加密 patch 中出现的字段，
+   * 其余字段（notes / fields / folderId / organizationId / TOTP / 其他 URI 元数据）
+   * 原样透传后再 PUT；成功后清空列表缓存，保证后续搜索 / 列表读到最新值。
+   */
+  async updateItem(id: string, patch: CredentialPatch): Promise<SaveResult> {
+    const started = Date.now();
+    try {
+      if (!this.isReady() || typeof id !== 'string' || id.length === 0) {
+        return { ok: false, source: 'bitwarden' };
+      }
+      await this.withSessionRetry(async (session) => {
+        const original = await this.client.getCipher(session.token, id);
+        if (isDeletedCipher(original)) throw new VaultixError(ERROR_CODES.UNKNOWN);
+        const body = await applyCipherPatch(original, patch, session.symmetricKey);
+        await this.client.updateCipher(session.token, id, body);
+      });
+      this.cache = null;
+      logDebug('bitwarden.updateItem', {
+        backend: 'bitwarden',
+        ok: true,
+        durationMs: Date.now() - started,
+      });
+      return { ok: true, source: 'bitwarden', id, created: false };
+    } catch (error) {
+      logWarn('bitwarden.updateItem.failed', {
+        backend: 'bitwarden',
+        code: toErrorCode(error),
+      });
+      return { ok: false, source: 'bitwarden' };
     }
   }
 
@@ -632,6 +688,27 @@ export class BitwardenAdapter implements BackendAdapter {
   }
 
   /**
+   * 运行一次带 token 的服务端操作：401（PERMISSION_DENIED）且有 refresh token 时
+   * 强制刷新一次并重试整个操作——重试参数是 session，保证第二次请求拿到新 token。
+   */
+  private async withSessionRetry<T>(run: (session: Session) => Promise<T>): Promise<T> {
+    const session = await this.ensureFreshToken();
+    try {
+      return await run(session);
+    } catch (error) {
+      if (
+        error instanceof VaultixError &&
+        error.code === ERROR_CODES.PERMISSION_DENIED &&
+        session.refreshToken !== undefined
+      ) {
+        const refreshed = await this.refreshSession(session);
+        return run(refreshed);
+      }
+      throw error;
+    }
+  }
+
+  /**
    * 主动刷新：到期前 TOKEN_REFRESH_WINDOW_MS 内就刷新，避免请求中途 401。
    * refresh_token 请求全局去重：多个并发搜索只触发一次刷新（对齐官方 refreshTokenPromise）。
    */
@@ -845,4 +922,83 @@ function safeHostname(url: string): string {
   } catch {
     return 'Untitled';
   }
+}
+
+/** 服务端软删除标志（不同版本字段名不同，两者都看） */
+function isDeletedCipher(raw: Record<string, unknown>): boolean {
+  return raw.deletedDate != null || raw.deletedAt != null;
+}
+
+const MATCH_TYPE_REVERSE: Readonly<Record<UriMatchType, number>> = {
+  domain: 0,
+  host: 1,
+  exact: 2,
+  startsWith: 3,
+  regex: 4,
+  never: 5,
+};
+
+/**
+ * 局部更新：以服务端最新 Cipher 为底稿（避免旧页面覆盖新数据），只重加密 patch 中
+ * 出现的字段，其余字段原样透传；剔除服务端只读字段，避免 PUT 返回 400。
+ */
+async function applyCipherPatch(
+  original: Record<string, unknown>,
+  patch: CredentialPatch,
+  key: Uint8Array,
+): Promise<Record<string, unknown>> {
+  const body: Record<string, unknown> = { ...original };
+  // 只读字段不回传（否则 Bitwarden 返回 400）
+  delete body.id;
+  delete body.revisionDate;
+  delete body.creationDate;
+  delete body.deletedDate;
+  delete body.permissions;
+
+  if (patch.name !== undefined) {
+    body.name = await encryptCipherString(patch.name, key);
+  }
+
+  const touchesLogin =
+    patch.username !== undefined ||
+    patch.password !== undefined ||
+    patch.totp !== undefined ||
+    patch.uris !== undefined;
+  const originalLogin = asRecord(original.login);
+  if (touchesLogin || originalLogin !== null) {
+    const login: Record<string, unknown> = { ...(originalLogin ?? {}) };
+    if (patch.username !== undefined) {
+      login.username = await encryptCipherString(patch.username, key);
+    }
+    if (patch.password !== undefined) {
+      login.password = await encryptCipherString(patch.password, key);
+    }
+    if (patch.totp !== undefined) {
+      login.totp =
+        patch.totp === null || patch.totp.length === 0
+          ? null
+          : await encryptCipherString(patch.totp, key);
+    }
+    if (patch.uris !== undefined) {
+      const uris: Record<string, unknown>[] = [];
+      for (const entry of patch.uris) {
+        if (entry.uri.length === 0) continue;
+        uris.push({
+          uri: await encryptCipherString(entry.uri, key),
+          match: entry.match === undefined ? null : MATCH_TYPE_REVERSE[entry.match],
+        });
+      }
+      login.uris = uris;
+    }
+    if (touchesLogin || originalLogin !== null) body.login = login;
+  }
+
+  if (patch.notes !== undefined) {
+    body.notes =
+      patch.notes === null || patch.notes.length === 0
+        ? null
+        : await encryptCipherString(patch.notes, key);
+  }
+
+  return body;
 }

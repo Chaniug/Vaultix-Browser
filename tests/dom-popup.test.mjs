@@ -38,3 +38,24 @@ test('生成器提供长度与四类字符开关', () => {
   assert.ok(doc.getElementById('generator-output'));
   assert.ok(doc.getElementById('generator-copy'));
 });
+
+test('条目详情容器与图标按钮符号（DEC-014）', () => {
+  const doc = new JSDOM(html).window.document;
+  assert.ok(doc.getElementById('detail-view'));
+  for (const id of [
+    'i-fill',
+    'i-user',
+    'i-key',
+    'i-clock',
+    'i-dots',
+    'i-back',
+    'i-popout',
+    'i-eye',
+    'i-eye-off',
+    'i-copy',
+    'i-edit',
+    'i-x',
+  ]) {
+    assert.ok(doc.getElementById(id), `缺少图标符号 ${id}`);
+  }
+});
