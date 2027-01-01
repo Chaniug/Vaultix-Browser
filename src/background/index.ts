@@ -48,6 +48,16 @@ import {
   type BitwardenRemembered,
 } from '../adapters/bitwarden/index.js';
 import {
+  isPinVaultRecord,
+  isValidPin,
+  openPinVault,
+  pinRemainingAttempts,
+  recordPinFailure,
+  resetPinFailures,
+  sealPinVault,
+  type PinVaultRecord,
+} from '../adapters/bitwarden/pin.js';
+import {
   createKeePassRpcAdapter,
   type KeePassAssociation,
   type KeePassRpcAdapter,
@@ -113,6 +123,8 @@ const SETTINGS_KEYS = [
   'defaultUriMatch',
   'singleSourceOnly',
   'dedupeDuplicates',
+  // PIN 快速解锁材料（DEC-015）：密文，不含明文凭证或解密后的库密钥
+  'bitwardenPinVault',
 ];
 const OFFSCREEN_URL = 'ui/offscreen.html';
 /**
@@ -144,6 +156,8 @@ const IN_PAGE_SCRIPTS = [
 ] as const;
 
 let settings: StoredSettings = {};
+/** PIN 快速解锁材料（DEC-015）：冷启动时从 storage.local 读入，写入时同步更新 */
+let pinVault: PinVaultRecord | null = null;
 let bitwarden: BitwardenAdapter | null = null;
 let keepass: KeePassRpcAdapter | null = null;
 let lockManager: LockManager | null = null;
@@ -195,6 +209,7 @@ async function loadSettings(): Promise<void> {
       : {}),
     ...(isUriMatchType(stored.defaultUriMatch) ? { defaultUriMatch: stored.defaultUriMatch } : {}),
   };
+  pinVault = isPinVaultRecord(stored.bitwardenPinVault) ? stored.bitwardenPinVault : null;
   lockManager = new LockManager(
     settings.lockPolicy ?? DEFAULT_LOCK_POLICY,
     () => Date.now(),
@@ -322,6 +337,8 @@ function isFillField(value: unknown): value is FillField {
 let keepassWarming: Promise<void> | null = null;
 let lastKeepassWarmAt = 0;
 const KEEPASS_WARM_COOLDOWN_MS = 5_000;
+/** 搜索 / 填充等用户操作最多等预热这么久；超时仍不阻塞 Bitwarden */
+const KEEPASS_WARM_WAIT_MS = 3_000;
 
 function notifyStatusChanged(): void {
   void chrome.runtime.sendMessage({ type: MSG.STATUS_CHANGED }).catch(() => {
@@ -329,18 +346,24 @@ function notifyStatusChanged(): void {
   });
 }
 
-function warmKeepass(force = false): void {
+/**
+ * 返回当前预热 promise（没有发起时返回 null）。
+ * force=true 用于搜索 / 填充：忽略冷却并复用已有预热，防止 service worker 刚被回收时
+ * 第一次操作因适配器尚未恢复而被静默跳过。
+ */
+function warmKeepass(force = false): Promise<void> | null {
   if (keepass === null) {
     keepass = createKeePassRpcAdapter({
       association: settings.association ?? null,
       timeoutMs: KEEPASS_TIMEOUT_MS,
     });
   }
-  if (keepass.isReady()) return;
+  if (keepass.isReady()) return null;
+  if (keepassWarming !== null) return keepassWarming;
   const now = Date.now();
-  if (!force && now - lastKeepassWarmAt < KEEPASS_WARM_COOLDOWN_MS) return;
+  if (!force && now - lastKeepassWarmAt < KEEPASS_WARM_COOLDOWN_MS) return null;
   lastKeepassWarmAt = now;
-  keepassWarming ??= keepass
+  keepassWarming = keepass
     .initialize()
     .catch((error: unknown) => {
       logWarn('background.keepass.warm.failed', { code: toErrorCode(error) });
@@ -349,11 +372,28 @@ function warmKeepass(force = false): void {
       keepassWarming = null;
       notifyStatusChanged();
     });
+  return keepassWarming;
+}
+
+/** 最多等 warm promise 指定毫秒，且不影响后续预热继续完成 */
+async function waitForKeepassWarm(warm: Promise<void> | null): Promise<void> {
+  if (warm === null) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    warm,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, KEEPASS_WARM_WAIT_MS);
+    }),
+  ]);
+  if (timer !== undefined) clearTimeout(timer);
 }
 
 async function ensureAdapters(): Promise<readonly BackendAdapter[]> {
   const adapters: BackendAdapter[] = [];
-  warmKeepass();
+  if (settings.association) {
+    const warm = warmKeepass();
+    if (warm !== null) await waitForKeepassWarm(warm);
+  }
   if (keepass !== null && keepass.isReady()) adapters.push(keepass);
 
   await restoreBitwardenSession();
@@ -482,10 +522,14 @@ async function handleGetItem(
   const source = asSource(candidate.source);
   const id = typeof candidate.id === 'string' ? candidate.id : '';
   if (source === null || id.length === 0) return null;
+  const context =
+    typeof candidate.url === 'string' && candidate.url.length > 0
+      ? { url: candidate.url }
+      : undefined;
   const adapters = await ensureAdapters();
   const adapter = adapters.find((item) => item.source === source && item.capabilities.manage);
   if (adapter === undefined) return null;
-  const item = await adapter.getItem(id);
+  const item = await adapter.getItem(id, context);
   return item === null ? null : toItemDetail(item);
 }
 
@@ -500,12 +544,16 @@ async function handleUpdateItem(
   const id = typeof candidate.id === 'string' ? candidate.id : '';
   const patch = coercePatch(candidate.patch);
   if (source === null || id.length === 0 || patch === null) return null;
+  const context =
+    typeof candidate.url === 'string' && candidate.url.length > 0
+      ? { url: candidate.url }
+      : undefined;
   const adapters = await ensureAdapters();
   const adapter = adapters.find(
     (item) => item.source === source && item.capabilities.manage && item.capabilities.write,
   );
   if (adapter === undefined) return null;
-  return adapter.updateItem(id, patch);
+  return adapter.updateItem(id, patch, context);
 }
 
 function statusResponse(remembered = false): StatusResponse {
@@ -516,7 +564,8 @@ function statusResponse(remembered = false): StatusResponse {
     bitwardenReady: bwReady,
     bitwardenConfigured: Boolean(settings.serverUrl && settings.email),
     keepassReady: kpReady,
-    keepassConfigured: settings.association !== null,
+    keepassConfigured: Boolean(settings.association),
+    keepassDatabaseLocked: keepass?.isDatabaseLocked() ?? false,
     needsAssociation: keepass !== null && !kpReady,
     anyReady: bwReady || kpReady,
     canWrite:
@@ -526,6 +575,8 @@ function statusResponse(remembered = false): StatusResponse {
     singleSourceOnly: settings.singleSourceOnly === true,
     dedupeDuplicates: settings.dedupeDuplicates === true,
     bitwardenRemembered: remembered,
+    pinEnabled: pinVault !== null,
+    pinRemaining: pinVault === null ? 0 : pinRemainingAttempts(pinVault),
     defaultSaveSource: settings.defaultSaveSource ?? 'bitwarden',
     manageSources: [
       ...(bitwarden?.isReady() === true && bitwarden.capabilities.manage
@@ -659,6 +710,42 @@ async function writeRemembered(value: BitwardenRemembered | null): Promise<void>
   await chrome.storage.local.set({ [REMEMBERED_KEY]: value });
 }
 
+/** PIN 材料与主密码「记住登录」一并作废：退出登录 / 清除已保存的登录时调用 */
+async function clearLocalVaultMaterials(): Promise<void> {
+  pinVault = null;
+  await chrome.storage.local.remove([REMEMBERED_KEY, 'bitwardenPinVault']);
+}
+
+async function writePinVault(value: PinVaultRecord | null): Promise<void> {
+  pinVault = value;
+  if (value === null) {
+    await chrome.storage.local.remove(['bitwardenPinVault']);
+    return;
+  }
+  await chrome.storage.local.set({ bitwardenPinVault: value });
+}
+
+/** 设置 PIN：必须先用主密码解锁，才能把当前会话材料用 PIN 重新封装落盘（DEC-015） */
+async function handleSetupPin(pin: string): Promise<{ ok: boolean; code?: string }> {
+  if (!isValidPin(pin)) return { ok: false, code: ERROR_CODES.INVALID_CREDENTIALS };
+  // service worker 被回收后内存会话会丢，先从 storage.session 恢复，否则会误报未解锁
+  await restoreBitwardenSession();
+  const session = bitwarden?.exportSession() ?? null;
+  if (session === null || session.refreshToken === undefined || !settings.email) {
+    return { ok: false, code: ERROR_CODES.INVALID_CREDENTIALS };
+  }
+  const record = await sealPinVault(
+    {
+      email: settings.email,
+      symmetricKey: session.symmetricKey,
+      refreshToken: session.refreshToken,
+    },
+    pin,
+  );
+  await writePinVault(record);
+  return { ok: true };
+}
+
 /**
  * 设备标识必须稳定：官方客户端在登录与每次刷新都复用同一个值。
  * 每次随机会让服务端不断新建设备，并可能让 refresh_token 的设备绑定失效。
@@ -716,11 +803,12 @@ async function applyLock(auto: boolean): Promise<void> {
   pendingBitwardenLogin = null;
   await chrome.storage.session.remove(['bitwardenSession']);
   if (auto && (settings.lockPolicy?.vaultTimeoutAction ?? 'lock') === 'logout') {
-    await writeRemembered(null);
+    await clearLocalVaultMaterials();
   }
 }
 
 async function handleUnlock(message: {
+  readonly pin?: string;
   readonly masterPassword?: string;
   readonly twoFactorCode?: string;
   readonly twoFactorProvider?: number;
@@ -733,6 +821,64 @@ async function handleUnlock(message: {
   if (!serverUrl || !settings.email) {
     // 没配账号时不能报「主密码错误」——那会误导用户反复重输
     return { ok: false, code: ERROR_CODES.INVALID_CREDENTIALS, needAccount: true };
+  }
+  // PIN 快速解锁（DEC-015）：无需主密码、无需 2FA，直接用 PIN 解封本机材料换 access token
+  if (message.pin !== undefined && message.pin.length > 0) {
+    const current = pinVault;
+    if (current === null) {
+      return { ok: false, code: ERROR_CODES.INVALID_CREDENTIALS, needPassword: true };
+    }
+    let material;
+    try {
+      material = await openPinVault(current, message.pin);
+    } catch {
+      const next = recordPinFailure(current);
+      await writePinVault(next);
+      return {
+        ok: false,
+        code: ERROR_CODES.DECRYPT_FAILED,
+        pinCleared: next === null,
+        ...(next !== null ? { pinRemaining: pinRemainingAttempts(next) } : {}),
+      };
+    }
+    try {
+      bitwarden = createBitwardenAdapter({
+        serverUrl,
+        mode: settings.mode ?? 'bitwarden.cloud',
+        email: settings.email,
+        deviceId: await bitwardenDeviceId(),
+        deviceType: bitwardenDeviceType(),
+      });
+      const nextRefresh = await bitwarden.unlockWithPinMaterial(material);
+      // refresh token 可能轮换：立即用 PIN 重新封装，避免下次仍用旧 token
+      if (nextRefresh !== material.refreshToken) {
+        await writePinVault(
+          await sealPinVault(
+            {
+              email: settings.email,
+              symmetricKey: material.symmetricKey,
+              refreshToken: nextRefresh,
+            },
+            message.pin,
+            current.iterations,
+          ),
+        );
+      } else {
+        const reset = resetPinFailures(current);
+        if (reset !== current) await writePinVault(reset);
+      }
+      await finalizeUnlock();
+      return { ok: true };
+    } catch (error) {
+      bitwarden = null;
+      const code = toErrorCode(error);
+      logWarn('background.unlock.pin.failed', { backend: 'bitwarden', code });
+      return {
+        ok: false,
+        code,
+        ...(code === ERROR_CODES.PERMISSION_DENIED ? { needPermission: true } : {}),
+      };
+    }
   }
   const provided = message.masterPassword;
   const resume = provided === undefined || provided.length === 0;
@@ -851,6 +997,9 @@ async function handlePageSuggestions(
 /** 即时验证码：KeePassXC 现取（会过期）；Bitwarden 由种子算出 */
 async function fetchFreshTotp(item: CredentialItem, wanted: boolean): Promise<string | undefined> {
   if (!wanted || item.source !== 'keepassxc') return undefined;
+  // 候选搜索结果里没有 TOTP 时不再额外发 get-totp：否则每个无验证码条目都要多等一次 RPC，
+  // 代理慢 / 超时会让整个填充一直卡住。
+  if (item.totp === undefined || item.totp.length === 0) return undefined;
   return keepass?.getTotp(item.id);
 }
 
@@ -1360,11 +1509,18 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
         case MSG.STATUS:
           // 只做内存态会话读取；Native Messaging 握手异步预热，完成后由 STATUS_CHANGED 通知 UI
           await restoreBitwardenSession();
-          warmKeepass();
+          void warmKeepass();
           sendResponse(statusResponse((await readRemembered()) !== null));
           break;
         case MSG.UNLOCK:
           sendResponse(await handleUnlock(raw));
+          break;
+        case MSG.SETUP_PIN:
+          sendResponse(await handleSetupPin(raw.pin));
+          break;
+        case MSG.CLEAR_PIN:
+          await writePinVault(null);
+          sendResponse({ ok: true });
           break;
         case MSG.SET_DEFAULT_SOURCE:
           settings = { ...settings, defaultFillSource: raw.source };
@@ -1378,7 +1534,7 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           sendResponse({ ok: true });
           break;
         case MSG.FORGET_LOGIN:
-          await writeRemembered(null);
+          await clearLocalVaultMaterials();
           sendResponse({ ok: true });
           break;
         case MSG.SEARCH:
@@ -1459,9 +1615,27 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           }
           break;
         case MSG.RECONNECT_KEEPASS:
-          warmKeepass(true);
+          void warmKeepass(true);
           sendResponse(statusResponse());
           break;
+        case MSG.UNLOCK_KEEPASS: {
+          if (keepass === null) {
+            keepass = createKeePassRpcAdapter({
+              association: settings.association ?? null,
+              timeoutMs: KEEPASS_TIMEOUT_MS,
+            });
+          }
+          try {
+            await keepass.requestUnlock();
+            void warmKeepass(true);
+            sendResponse(statusResponse());
+          } catch (error) {
+            const code = toErrorCode(error);
+            logWarn('background.keepass.unlock.failed', { backend: 'keepassxc', code });
+            sendResponse({ ok: false, code });
+          }
+          break;
+        }
         case MSG.ASSOCIATE: {
           if (!keepass) {
             keepass = createKeePassRpcAdapter({
@@ -1577,10 +1751,12 @@ chrome.contextMenus.onClicked.addListener((info) => {
 try {
   chrome.windows.onFocusChanged.addListener((windowId) => {
     if (lockManager === null) return;
+    const wasUnlocked = lockManager.getState() === 'unlocked';
     if (windowId === chrome.windows.WINDOW_ID_NONE) lockManager.enterBackground();
     else lockManager.handle('RESUME');
-    // 「立即」解锁时长：失焦即锁，必须马上清掉内存会话
-    if (lockManager.getState() === 'locked') void applyLock(true);
+    // 只在「本次事件使解锁态转为锁定」时收尾；已经锁定时反复失焦 / 聚焦
+    // 不能再次当成自动锁定，否则「退出登录」动作会在用户还没解锁时就清掉 PIN 材料
+    if (wasUnlocked && lockManager.getState() === 'locked') void applyLock(true);
     void persistLock(true);
   });
 } catch (error) {

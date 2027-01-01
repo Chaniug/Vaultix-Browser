@@ -147,6 +147,15 @@ export interface CredentialPatch {
 }
 
 /**
+ * 读取 / 更新单条条目时的可选上下文（DEC-016）。
+ * KeePassXC 协议没有按 uuid 取条目的动作，只能通过匹配页面的 get-logins 取得条目，
+ * 因此需要调用方带上当前站点 URL；Bitwarden 忽略该上下文。
+ */
+export interface ItemLookupContext {
+  readonly url?: string;
+}
+
+/**
  * 条目详情视图（查看 / 编辑用，DEC-014）。在 CredentialItem 基础上收敛掉 meta 等
  * 后端特有余量（C-2），并把可选集合归一化为空数组 / 省略，方便 UI 稳定渲染。
  * 含明文密码：只在扩展页内存中存在，关闭详情或锁定即释放（S-1）。
@@ -192,13 +201,13 @@ export interface BackendAdapter {
    * 读取单条完整条目（查看 / 编辑用，DEC-014）。不存在 / 未就绪 / 解密失败返回 null，
    * 不得向调用方抛异常；能力不支持时返回 null。
    */
-  getItem(id: string): Promise<CredentialItem | null>;
+  getItem(id: string, context?: ItemLookupContext): Promise<CredentialItem | null>;
 
   /**
    * 局部更新已有条目（DEC-014）：只改动 patch 中出现的字段，其余字段从服务端最新条目
    * 原样透传；不得向调用方抛异常，失败返回 ok:false。
    */
-  updateItem(id: string, patch: CredentialPatch): Promise<SaveResult>;
+  updateItem(id: string, patch: CredentialPatch, context?: ItemLookupContext): Promise<SaveResult>;
 
   /**
    * 写回凭证（P4 / DEC-010）。能力不支持时必须返回 ok:false，不得抛异常到调用方。

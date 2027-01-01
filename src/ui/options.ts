@@ -141,6 +141,7 @@ async function load(): Promise<void> {
   await renderSites();
   renderDefaultFiller();
   await renderDefaultManager();
+  await renderPinStatus();
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -338,20 +339,89 @@ async function renderAssociationStatus(): Promise<void> {
   })) as unknown as StatusResponse | null;
   const el = byId('association-status');
   const reconnect = byId('reconnect-keepass') as HTMLButtonElement;
+  const unlock = byId('unlock-keepass') as HTMLButtonElement;
   const paired = status?.keepassConfigured === true;
+  const locked = status?.keepassDatabaseLocked === true;
 
-  reconnect.hidden = !paired;
+  reconnect.hidden = !paired || locked;
+  unlock.hidden = !locked;
   if (status?.keepassReady === true) {
     el.textContent = '✓ 已连接 KeePassXC，可直接使用桌面库凭证';
     el.className = 'hint status-ok';
     return;
   }
   el.className = 'hint status-off';
-  if (paired) {
+  if (locked) {
+    el.textContent =
+      '已配对但数据库已锁定：请点「唤起 KeePassXC 解锁」或直接在桌面端输入主密码解锁';
+  } else if (paired) {
     el.textContent = '已配对但当前未连接：请确认 KeePassXC 正在运行且浏览器集成已启用';
   } else {
     el.textContent = '未配对：安装 keepassxc-proxy 并允许本扩展连接后，点「配对 KeePassXC」';
   }
+}
+
+async function unlockKeepass(): Promise<void> {
+  const el = byId('association-status');
+  el.textContent = '已向 KeePassXC 发送解锁请求，请在桌面端输入主密码…';
+  try {
+    await chrome.runtime.sendMessage({ type: MSG.UNLOCK_KEEPASS });
+  } catch {
+    el.textContent = STRINGS.pairFailed;
+  }
+  await renderAssociationStatus();
+}
+
+async function renderPinStatus(): Promise<void> {
+  const status = (await chrome.runtime.sendMessage({
+    type: MSG.STATUS,
+  })) as unknown as StatusResponse | null;
+  const el = byId('pin-status');
+  const clear = byId('clear-pin') as HTMLButtonElement;
+  clear.hidden = status?.pinEnabled !== true;
+  if (status?.pinEnabled === true) {
+    el.textContent = `✓ 已启用 PIN 快速解锁（剩余 ${String(status.pinRemaining)} 次尝试）`;
+    el.className = 'hint status-ok';
+  } else {
+    el.textContent = '未启用 PIN：需先用主密码登录并解锁 Bitwarden，再设置 PIN';
+    el.className = 'hint status-off';
+  }
+}
+
+async function setupPin(): Promise<void> {
+  const pinNew = byId('pin-new') as HTMLInputElement;
+  const pinConfirm = byId('pin-confirm') as HTMLInputElement;
+  const pin = pinNew.value;
+  if (!/^\d{4,8}$/.test(pin)) {
+    toast('PIN 需为 4–8 位数字', true);
+    return;
+  }
+  if (pin !== pinConfirm.value) {
+    toast('两次输入的 PIN 不一致', true);
+    return;
+  }
+  try {
+    const result = (await chrome.runtime.sendMessage({ type: MSG.SETUP_PIN, pin })) as {
+      ok: boolean;
+    } | null;
+    toast(
+      result?.ok === true
+        ? 'PIN 已设置，重启后可直接用 PIN 解锁'
+        : '设置失败：请先解锁 Bitwarden 再点「设置 PIN」',
+      result?.ok !== true,
+    );
+  } catch {
+    toast('设置 PIN 失败', true);
+  }
+  pinNew.value = '';
+  pinConfirm.value = '';
+  await renderPinStatus();
+}
+
+async function clearPin(): Promise<void> {
+  await chrome.runtime.sendMessage({ type: MSG.CLEAR_PIN });
+  toast('已清除 PIN');
+  await renderPinStatus();
 }
 
 async function associate(): Promise<void> {
@@ -828,6 +898,15 @@ byId('save').addEventListener('click', () => {
 byId('associate').addEventListener('click', () => {
   void associate();
 });
+byId('unlock-keepass').addEventListener('click', () => {
+  void unlockKeepass();
+});
+byId('setup-pin').addEventListener('click', () => {
+  void setupPin();
+});
+byId('clear-pin').addEventListener('click', () => {
+  void clearPin();
+});
 
 chrome.permissions.onAdded.addListener(() => {
   void refreshAllowAll();
@@ -839,7 +918,10 @@ chrome.permissions.onRemoved.addListener(() => {
 });
 
 chrome.runtime.onMessage.addListener((message) => {
-  if (message.type === MSG.STATUS_CHANGED) void renderAssociationStatus();
+  if (message.type === MSG.STATUS_CHANGED) {
+    void renderAssociationStatus();
+    void renderPinStatus();
+  }
 });
 
 void load();

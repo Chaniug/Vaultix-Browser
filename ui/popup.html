@@ -82,7 +82,18 @@
       <p id="source-note" class="hint" hidden></p>
 
       <section id="unlock-panel" class="unlock-panel" hidden>
-        <label class="field">
+        <label class="field" id="pin-row" hidden>
+          <span>PIN 快速解锁 <em>仅本机有效</em></span>
+          <input
+            id="pin-input"
+            type="password"
+            inputmode="numeric"
+            autocomplete="off"
+            maxlength="8"
+            placeholder="输入 4–8 位 PIN"
+          />
+        </label>
+        <label class="field" id="master-password-row">
           <span>主密码 <em>仅内存态，不保存</em></span>
           <input
             id="master-password"
@@ -110,7 +121,10 @@
           <span>在这台设备上记住验证（30 天）</span>
         </label>
         <button id="unlock" class="primary-btn" type="button">登录并解锁凭证库</button>
-        <p class="security-note">
+        <button id="unlock-mode-toggle" class="ghost-btn" type="button" hidden>
+          改用主密码解锁
+        </button>
+        <p id="security-note" class="security-note">
           <svg
             viewBox="0 0 24 24"
             fill="none"

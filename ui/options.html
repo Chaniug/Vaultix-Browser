@@ -152,8 +152,11 @@
             <button id="reconnect-keepass" class="ghost-btn" type="button" hidden>
               重新连接
             </button>
+            <button id="unlock-keepass" class="ghost-btn" type="button" hidden>
+              唤起 KeePassXC 解锁
+            </button>
           </div>
-          <p class="hint">需先安装 keepassxc-proxy，并在 KeePassXC 设置中允许本扩展连接。</p>
+          <p class="hint">需先安装 keepassxc-proxy，并在 KeePassXC 设置中允许本扩展连接；如需锁定时由扩展唤起解锁窗口，请勾选「数据库锁定时请求解锁」。</p>
         </div>
       </section>
 
@@ -371,6 +374,37 @@
           </label>
         </div>
         <div class="card-body" style="padding-top: 0">
+          <div class="inline-row">
+            <span id="pin-status" class="hint"></span>
+          </div>
+          <div class="inline-row">
+            <input
+              id="pin-new"
+              type="password"
+              inputmode="numeric"
+              maxlength="8"
+              autocomplete="new-password"
+              placeholder="新 PIN（4–8 位数字）"
+            />
+            <input
+              id="pin-confirm"
+              type="password"
+              inputmode="numeric"
+              maxlength="8"
+              autocomplete="new-password"
+              placeholder="确认 PIN"
+            />
+            <button id="setup-pin" class="ghost-btn" type="button">设置 PIN</button>
+            <button id="clear-pin" class="ghost-btn danger" type="button" hidden>清除 PIN</button>
+          </div>
+          <p class="hint">
+            启用后，浏览器重启或锁屏后只需输入 PIN 即可解锁 Bitwarden（免主密码与两步验证）；
+            PIN 派生密钥加密的会话材料存于本机，连续输错 5 次自动作废。
+            主密码、派生密钥与明文凭证仍不落盘。<br />
+            <b>仅适用于 Bitwarden / Vaultwarden：</b>KeePassXC 的锁定与解锁由桌面端应用自己管理，不使用此 PIN，浏览器重启后按 KeePassXC 自身的锁定状态决定是否可用。
+          </p>
+        </div>
+        <div class="card-body" style="padding-top: 0">
           <label class="field">
             <span>不提示保存的域名 <em>每行一个，例如内部后台</em></span>
             <textarea id="excluded-save-domains" rows="3" placeholder="intranet.example.com"></textarea>
@@ -388,7 +422,7 @@
               <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
             </svg>
             <span
-              >「从不」只关闭计时自动锁定：浏览器重启、扩展重载或 service worker 回收后仍需重新解锁。主密码、派生密钥与明文凭证永不落盘。</span
+              >「从不」只关闭计时自动锁定：浏览器重启、扩展重载或 service worker 回收后仍需重新解锁（启用上方 PIN 后可用 PIN 快速解锁）。主密码、派生密钥与明文凭证永不落盘。</span
             >
           </div>
         </div>

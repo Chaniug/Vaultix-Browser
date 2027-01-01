@@ -41,6 +41,11 @@ const resultsEl = byId('results');
 const contextRow = byId('context-row');
 const siteHostEl = byId('site-host');
 const siteOptInBtn = byId('site-optin') as HTMLButtonElement;
+const pinRow = byId('pin-row');
+const pinInput = byId('pin-input') as HTMLInputElement;
+const masterPasswordRow = byId('master-password-row');
+const unlockModeToggle = byId('unlock-mode-toggle') as HTMLButtonElement;
+const securityNote = byId('security-note');
 const masterInput = byId('master-password') as HTMLInputElement;
 const otpInput = byId('two-factor') as HTMLInputElement;
 const providerRow = byId('two-factor-provider-row');
@@ -140,6 +145,8 @@ function iconAct(
 function closeAllRowMenus(): void {
   document.querySelectorAll<HTMLElement>('.row-menu').forEach((menu) => {
     menu.hidden = true;
+    // 菜单打开时会挂到 body 顶层，关闭后立刻移除，避免孤立的隐藏节点残留
+    menu.remove();
   });
   document.querySelectorAll<HTMLElement>('.icon-act.more').forEach((button) => {
     button.setAttribute('aria-expanded', 'false');
@@ -147,6 +154,37 @@ function closeAllRowMenus(): void {
   document.querySelectorAll<HTMLElement>('.cred-card.menu-open').forEach((card) => {
     card.classList.remove('menu-open');
   });
+}
+
+/**
+ * 把行尾「⋯」菜单挂到 body 顶层并固定在触发按钮附近：
+ * 优先向下展开；下方空间不足时向上翻转，水平方向夹在视口内，避免被 footer / 滚动容器遮挡裁剪。
+ */
+function placeRowMenu(menu: HTMLElement, anchor: HTMLElement): void {
+  document.body.append(menu);
+  menu.hidden = false;
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  const anchorRect = anchor.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  const margin = 8;
+  const viewportW = document.documentElement.clientWidth || window.innerWidth;
+  const viewportH = document.documentElement.clientHeight || window.innerHeight;
+  const left = Math.max(
+    margin,
+    Math.min(anchorRect.right - menuRect.width, viewportW - menuRect.width - margin),
+  );
+  let top = anchorRect.bottom + 6;
+  if (
+    top + menuRect.height > viewportH - margin &&
+    anchorRect.top - 6 - menuRect.height >= margin
+  ) {
+    top = anchorRect.top - 6 - menuRect.height;
+  } else if (top + menuRect.height > viewportH - margin) {
+    top = Math.max(margin, viewportH - margin - menuRect.height);
+  }
+  menu.style.left = `${String(Math.round(left))}px`;
+  menu.style.top = `${String(Math.round(top))}px`;
 }
 
 /** 状态文字反映两库可用性，而非单一全局锁；Bitwarden 会话锁只描述它自己。 */
@@ -300,7 +338,7 @@ function renderItem(item: Suggestion, vaultMode = false): HTMLElement {
     // 始终尝试带上验证码：KeePassXC 的 TOTP 只能按 uuid 单独取，不能靠候选元数据判断
     const result = await fillItem(item, ['username', 'password', 'totp'], true, vaultMode);
     if (result?.ok !== true) {
-      flashStatus(STRINGS.fillFailed);
+      flashStatus(result?.code === 'BACKEND_NOT_READY' ? STRINGS.fillNotReady : STRINGS.fillFailed);
       return;
     }
     // 填充成功后收起面板，让用户直接看到填好的页面（验证码已由后台复制）
@@ -321,6 +359,7 @@ function renderItem(item: Suggestion, vaultMode = false): HTMLElement {
 
   const rowActions = document.createElement('div');
   rowActions.className = 'row-actions';
+  const canEdit = manageSources.includes(item.source);
 
   const quick = document.createElement('div');
   quick.className = 'quick-actions';
@@ -359,7 +398,13 @@ function renderItem(item: Suggestion, vaultMode = false): HTMLElement {
       label: STRINGS.fillTotpAction,
       run: async () => {
         const result = await fillItem(item, ['totp'], true, vaultMode);
-        flashStatus(result?.ok === true ? STRINGS.totpFilled : STRINGS.fillFailed);
+        flashStatus(
+          result?.ok === true
+            ? STRINGS.totpFilled
+            : result?.code === 'BACKEND_NOT_READY'
+              ? STRINGS.fillNotReady
+              : STRINGS.fillFailed,
+        );
       },
     });
   }
@@ -392,7 +437,9 @@ function renderItem(item: Suggestion, vaultMode = false): HTMLElement {
       menuItem.addEventListener('click', (event) => {
         event.stopPropagation();
         menu.hidden = true;
+        menu.remove();
         row.classList.remove('menu-open');
+        more.setAttribute('aria-expanded', 'false');
         void entry.run();
       });
       menu.append(menuItem);
@@ -402,29 +449,36 @@ function renderItem(item: Suggestion, vaultMode = false): HTMLElement {
     more.setAttribute('aria-expanded', 'false');
     more.addEventListener('click', (event) => {
       event.stopPropagation();
-      const willOpen = menu.hidden;
+      const willOpen = menu.hidden || !menu.isConnected;
       closeAllRowMenus();
       if (willOpen) {
-        menu.hidden = false;
         more.setAttribute('aria-expanded', 'true');
         row.classList.add('menu-open');
+        placeRowMenu(menu, more);
       }
     });
-    rowActions.append(more, menu);
+    rowActions.append(more);
   }
-  head.append(rowActions);
-  row.append(head);
+  row.append(head, rowActions);
 
-  // 点整行即填充；点行内按钮只触发按钮自身的动作
+  // 点整行：Bitwarden 沿用填充；KeePassXC 直接进入编辑（写回桌面库，DEC-016）
+  if (item.source === 'keepassxc' && canEdit) row.title = STRINGS.editHint;
+  const activateRow = (): void => {
+    if (item.source === 'keepassxc' && canEdit) {
+      void openDetail(item.source, item.id, true);
+      return;
+    }
+    void fillAll();
+  };
   row.addEventListener('click', () => {
     closeAllRowMenus();
-    void fillAll();
+    activateRow();
   });
   row.addEventListener('keydown', (event) => {
     if (event.target !== row) return;
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
-    void fillAll();
+    activateRow();
   });
   return row;
 }
@@ -457,7 +511,12 @@ function closeDetail(): void {
 
 async function openDetail(source: BackendSource, id: string, edit = false): Promise<void> {
   flashStatus(STRINGS.detailLoading);
-  const detail = (await request({ type: MSG.GET_ITEM, source, id })) as ItemDetail | null;
+  const detail = (await request({
+    type: MSG.GET_ITEM,
+    source,
+    id,
+    ...(pageUrl.length > 0 ? { url: pageUrl } : {}),
+  })) as ItemDetail | null;
   if (detail === null) {
     flashStatus(STRINGS.detailFailed);
     return;
@@ -469,7 +528,12 @@ async function openDetail(source: BackendSource, id: string, edit = false): Prom
 }
 
 async function openStandalone(source: BackendSource, id: string, edit: boolean): Promise<void> {
-  const query = new URLSearchParams({ source, id, ...(edit ? { edit: '1' } : {}) });
+  const query = new URLSearchParams({
+    source,
+    id,
+    ...(edit ? { edit: '1' } : {}),
+    ...(pageUrl.length > 0 ? { url: pageUrl } : {}),
+  });
   const url = chrome.runtime.getURL(`ui/popup.html?${query.toString()}`);
   try {
     await chrome.windows.create({ url, type: 'popup', width: 420, height: 680 });
@@ -486,13 +550,15 @@ async function copyItemField(
   item: ItemDetail,
   kind: 'username' | 'password' | 'totp',
 ): Promise<boolean> {
+  const url = pageUrl.length > 0 ? pageUrl : (item.uris[0]?.uri ?? '');
   const result = (await request({
     type: MSG.COPY_ITEM,
     source: item.source,
     id: item.id,
     kind,
-    url: pageUrl,
-    allowAnyUrl: true,
+    url,
+    // Bitwarden 支持按 id 任意取条目；KeePassXC 需要当前站点 URL 重新匹配
+    ...(item.source === 'bitwarden' ? { allowAnyUrl: true } : {}),
   })) as { ok: boolean } | null;
   return result?.ok === true;
 }
@@ -826,6 +892,11 @@ function renderEditForm(item: ItemDetail): void {
   const form = document.createElement('div');
   form.className = 'detail-form';
 
+  if (item.source === 'keepassxc') {
+    renderKeepassEditForm(item, form, notice, showEditNotice);
+    return;
+  }
+
   const nameInput = makeTextInput(item.name);
   const nameWrap = document.createElement('div');
   nameWrap.className = 'detail-input';
@@ -985,6 +1056,125 @@ function renderEditForm(item: ItemDetail): void {
   detailView.append(notice, form, note, actions);
 }
 
+/**
+ * KeePassXC 编辑表单（DEC-016）：协议 set-login 对已有条目只支持用户名 / 密码，
+ * 标题与 URL 只读展示；保存后需在 KeePassXC 桌面端确认才会写入数据库。
+ */
+function renderKeepassEditForm(
+  item: ItemDetail,
+  form: HTMLElement,
+  notice: HTMLElement,
+  showEditNotice: (text: string, tone: 'ok' | 'error') => void,
+): void {
+  const readOnlyBox = (value: string): HTMLElement => {
+    const box = document.createElement('div');
+    box.className = 'detail-box';
+    const span = document.createElement('span');
+    span.className = value.length > 0 ? 'detail-value' : 'detail-value muted';
+    span.textContent = value.length > 0 ? value : STRINGS.noValue;
+    box.append(span);
+    return box;
+  };
+
+  form.append(makeFormField(STRINGS.name, readOnlyBox(item.name)));
+
+  const usernameInput = makeTextInput(item.username);
+  const usernameWrap = document.createElement('div');
+  usernameWrap.className = 'detail-input';
+  usernameWrap.append(usernameInput);
+  form.append(makeFormField(STRINGS.username, usernameWrap));
+
+  const passwordInput = makeTextInput(item.password, 'password');
+  const passwordWrap = document.createElement('div');
+  passwordWrap.className = 'detail-input';
+  const passwordToggle = iconAct('i-eye', STRINGS.showPassword, (button) => {
+    const show = passwordInput.type === 'password';
+    passwordInput.type = show ? 'text' : 'password';
+    button.title = show ? STRINGS.hidePassword : STRINGS.showPassword;
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-pressed', String(show));
+    button.replaceChildren(svgIcon(show ? 'i-eye-off' : 'i-eye'));
+  });
+  passwordToggle.setAttribute('aria-pressed', 'false');
+  passwordWrap.append(passwordInput, passwordToggle);
+  form.append(makeFormField(STRINGS.password, passwordWrap));
+
+  const matchedUrl = pageUrl.length > 0 ? pageUrl : (item.uris[0]?.uri ?? '');
+  form.append(makeFormField(STRINGS.uris, readOnlyBox(matchedUrl)));
+
+  const note = document.createElement('p');
+  note.className = 'detail-note';
+  note.textContent = STRINGS.keepassEditNote;
+
+  const actions = document.createElement('div');
+  actions.className = 'detail-actions';
+  const cancelButton = document.createElement('button');
+  cancelButton.type = 'button';
+  cancelButton.className = 'detail-btn';
+  cancelButton.textContent = STRINGS.cancel;
+  cancelButton.addEventListener('click', () => {
+    if (detailState === null) return;
+    detailState = { item: detailState.item, edit: false };
+    detailNotice = null;
+    renderDetail();
+  });
+  const saveButton = document.createElement('button');
+  saveButton.type = 'button';
+  saveButton.className = 'detail-btn primary';
+  saveButton.textContent = STRINGS.saveItem;
+  actions.append(cancelButton, saveButton);
+
+  let saving = false;
+  saveButton.addEventListener('click', () => {
+    void (async () => {
+      if (saving) return;
+      const patch: { -readonly [K in keyof CredentialPatch]: CredentialPatch[K] } = {};
+      if (usernameInput.value !== item.username) patch.username = usernameInput.value;
+      if (passwordInput.value !== item.password) patch.password = passwordInput.value;
+      if (Object.keys(patch).length === 0) {
+        showEditNotice(STRINGS.noChanges, 'error');
+        return;
+      }
+      saving = true;
+      saveButton.disabled = true;
+      cancelButton.disabled = true;
+      saveButton.textContent = STRINGS.saving;
+      const result = (await request({
+        type: MSG.UPDATE_ITEM,
+        source: item.source,
+        id: item.id,
+        patch,
+        ...(matchedUrl.length > 0 ? { url: matchedUrl } : {}),
+      })) as SaveResult | null;
+      if (result?.ok !== true) {
+        saving = false;
+        saveButton.disabled = false;
+        cancelButton.disabled = false;
+        saveButton.textContent = STRINGS.saveItem;
+        showEditNotice(STRINGS.keepassSaveFailed, 'error');
+        return;
+      }
+      const fresh = (await request({
+        type: MSG.GET_ITEM,
+        source: item.source,
+        id: item.id,
+        ...(matchedUrl.length > 0 ? { url: matchedUrl } : {}),
+      })) as ItemDetail | null;
+      if (fresh !== null) {
+        detailState = { item: fresh, edit: false };
+        detailNotice = { text: STRINGS.savedDetail, tone: 'ok' };
+        renderDetail();
+      } else {
+        exitDetailMode();
+        await refresh();
+        flashStatus(STRINGS.savedDetail);
+      }
+    })();
+  });
+
+  detailView.append(notice, form, note, actions);
+}
+
 async function renderSavePrompt(): Promise<void> {
   const pending = (await request({ type: MSG.PENDING_SAVE })) as PendingSaveResponse | null;
   if (pending === null || pending.decision.sources.length === 0) return;
@@ -1094,6 +1284,14 @@ async function renderVault(): Promise<void> {
 async function refresh(): Promise<void> {
   const status = (await request({ type: MSG.STATUS })) as StatusResponse;
   setState(status);
+  pinConfigured = status.pinEnabled;
+  if (!unlockModeInitialized) {
+    unlockMode = status.pinEnabled ? 'pin' : 'password';
+    unlockModeInitialized = true;
+  } else if (!status.pinEnabled) {
+    unlockMode = 'password';
+  }
+  renderUnlockMode();
 
   // 锁定 / 来源不再支持查看编辑：退出详情并释放内存中的明文（DEC-014）
   if (detailState !== null && !manageSources.includes(detailState.item.source)) {
@@ -1113,16 +1311,26 @@ async function refresh(): Promise<void> {
   }
 
   if (!status.anyReady) {
-    // 两库都不可用。此时 KeePassXC 必然未配对（否则 anyReady 为 true）：
-    // 直接在首页给出配对入口，而不是让用户自己去设置页找。
+    // 两库都不可用：先分辨 KeePassXC 是「已配对但锁定」「已配对但掉线」还是「未配对」，
+    // 不能一律弹「配对 KeePassXC」——锁定时重新配对不会唤起桌面端解锁窗口。
     contextRow.hidden = true;
-    resultsEl.replaceChildren(
-      actionBox(
-        status.defaultFillSource === 'bitwarden' ? STRINGS.loginHint : STRINGS.pairHint,
-        STRINGS.associate,
-        () => associate(),
-      ),
-    );
+    if (status.keepassDatabaseLocked) {
+      resultsEl.replaceChildren(
+        actionBox(STRINGS.keepassLockedHint, STRINGS.unlockKeepass, () => unlockKeepass()),
+      );
+    } else if (status.keepassConfigured) {
+      resultsEl.replaceChildren(
+        actionBox(STRINGS.keepassOfflineHint, STRINGS.reconnectKeepass, () => reconnectKeepass()),
+      );
+    } else {
+      resultsEl.replaceChildren(
+        actionBox(
+          status.defaultFillSource === 'bitwarden' ? STRINGS.loginHint : STRINGS.pairHint,
+          STRINGS.associate,
+          () => associate(),
+        ),
+      );
+    }
     return;
   }
 
@@ -1199,26 +1407,51 @@ function renderTwoFactorOptions(options: readonly TwoFactorOption[]): void {
  * 这一步只需要验证码——不再要求用户重输主密码。
  */
 let twoFactorStep = false;
+let unlockMode: 'pin' | 'password' = 'password';
+let pinConfigured = false;
+let unlockModeInitialized = false;
+
+function renderUnlockMode(): void {
+  const usingPin = unlockMode === 'pin' && pinConfigured && !twoFactorStep;
+  pinRow.hidden = !usingPin;
+  masterPasswordRow.hidden = usingPin || twoFactorStep;
+  unlockModeToggle.hidden = !pinConfigured || twoFactorStep;
+  unlockModeToggle.textContent = usingPin ? '改用主密码解锁' : '改用 PIN 解锁';
+  byId('unlock').textContent = twoFactorStep
+    ? '验证并登录'
+    : usingPin
+      ? 'PIN 解锁凭证库'
+      : '登录并解锁凭证库';
+  securityNote.textContent = usingPin
+    ? 'PIN 加密的会话材料仅存于本机；主密码、派生密钥与明文凭证永不落盘。'
+    : '主密码与派生密钥只存在于内存，不写入磁盘；浏览器重启后需重新解锁（可设置 PIN 快速解锁）。';
+}
 
 function setUnlockStep(step: 'password' | 'totp'): void {
   twoFactorStep = step === 'totp';
-  const passwordRow = masterInput.closest('label');
-  if (passwordRow instanceof HTMLElement) passwordRow.hidden = twoFactorStep;
   byId('two-factor-row').hidden = !twoFactorStep;
-  byId('unlock').textContent = twoFactorStep ? '验证并登录' : '登录并解锁凭证库';
   if (!twoFactorStep) {
     providerRow.hidden = true;
     rememberRow.hidden = true;
   }
+  renderUnlockMode();
 }
 
 async function unlock(): Promise<void> {
+  const usingPin = unlockMode === 'pin' && pinConfigured && !twoFactorStep;
+  const pin = pinInput.value;
   const password = masterInput.value;
   const otp = otpInput.value;
   if (twoFactorStep) {
     if (otp.length === 0) {
       flashStatus('请输入验证码');
       otpInput.focus();
+      return;
+    }
+  } else if (usingPin) {
+    if (pin.length === 0) {
+      flashStatus('请输入 PIN');
+      pinInput.focus();
       return;
     }
   } else if (password.length === 0) {
@@ -1229,16 +1462,30 @@ async function unlock(): Promise<void> {
   const provider = providerRow.hidden ? undefined : Number(providerSelect.value);
   const result = (await request({
     type: MSG.UNLOCK,
-    // 第二步不重传主密码：后台在第一步已挂起
-    ...(twoFactorStep ? {} : { masterPassword: password }),
+    // 第二步不重传主密码：后台在第一步已挂起；PIN 模式无需主密码
+    ...(usingPin ? { pin } : twoFactorStep ? {} : { masterPassword: password }),
     ...(otp.length > 0 ? { twoFactorCode: otp } : {}),
     ...(provider !== undefined && Number.isFinite(provider) ? { twoFactorProvider: provider } : {}),
     ...(!rememberRow.hidden && rememberInput.checked ? { twoFactorRemember: true } : {}),
   })) as UnlockResponse;
 
-  // 主密码一旦发出即从内存输入域清除；验证码保留，方便用户切换方式后重试
+  // 主密码 / PIN 一旦发出即从内存输入域清除；验证码保留，方便用户切换方式后重试
   masterInput.value = '';
+  pinInput.value = '';
   if (!result.ok) {
+    if (result.pinCleared === true) {
+      pinConfigured = false;
+      unlockMode = 'password';
+      setUnlockStep('password');
+      flashStatus('PIN 连续输错已作废，请改用主密码解锁或重新设置 PIN');
+      masterInput.focus();
+      return;
+    }
+    if (result.pinRemaining !== undefined) {
+      flashStatus(`PIN 错误，还可尝试 ${String(result.pinRemaining)} 次`);
+      pinInput.focus();
+      return;
+    }
     if (result.needAccount === true) {
       flashStatus('请先在设置页填写邮箱与服务地址');
       return;
@@ -1297,6 +1544,28 @@ async function associate(): Promise<void> {
     return;
   }
   flashStatus(STRINGS.paired);
+  await refresh();
+}
+
+/** 请求 KeePassXC 把解锁窗口带到前台（triggerUnlock），解锁完成后再刷新状态 */
+async function unlockKeepass(): Promise<void> {
+  const result = (await request({ type: MSG.UNLOCK_KEEPASS })) as
+    StatusResponse | { ok: boolean; code?: string } | null;
+  if (result !== null && 'keepassReady' in result) {
+    if (result.keepassReady) {
+      flashStatus('KeePassXC 已解锁，可直接使用桌面库凭证');
+    } else {
+      flashStatus('已向 KeePassXC 发送解锁请求，请在桌面端输入主密码后重试');
+    }
+    await refresh();
+    return;
+  }
+  flashStatus(result?.code === 'NATIVE_PROXY_MISSING' ? STRINGS.pairNoProxy : STRINGS.pairFailed);
+  await refresh();
+}
+
+async function reconnectKeepass(): Promise<void> {
+  await send(MSG.RECONNECT_KEEPASS);
   await refresh();
 }
 
@@ -1361,6 +1630,16 @@ byId('open-options').addEventListener('click', () => {
 masterInput.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') void unlock();
 });
+pinInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') void unlock();
+});
+unlockModeToggle.addEventListener('click', () => {
+  unlockMode = unlockMode === 'pin' ? 'password' : 'pin';
+  pinInput.value = '';
+  masterInput.value = '';
+  renderUnlockMode();
+  (unlockMode === 'pin' ? pinInput : masterInput).focus();
+});
 otpInput.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') void unlock();
 });
@@ -1373,12 +1652,26 @@ chrome.runtime.onMessage.addListener((message) => {
 document.addEventListener('click', () => {
   closeAllRowMenus();
 });
+// 滚动 / 缩放后按钮位置变了，菜单坐标会过期，直接收起避免错位
+document.addEventListener(
+  'scroll',
+  (event) => {
+    if (event.target instanceof HTMLElement && event.target.closest('.row-menu') !== null) return;
+    closeAllRowMenus();
+  },
+  true,
+);
+window.addEventListener('resize', () => {
+  closeAllRowMenus();
+});
 
 void initAppearance();
 void (async () => {
   const launch = new URLSearchParams(window.location.search);
   const launchSource = launch.get('source');
   const launchId = launch.get('id');
+  const launchUrl = launch.get('url');
+  if (launchUrl !== null && /^https?:\/\//i.test(launchUrl)) pageUrl = launchUrl;
   const validSource: BackendSource | null =
     launchSource === 'bitwarden' || launchSource === 'keepassxc' ? launchSource : null;
   // 弹出独立窗口时直接落在「全部条目」；带条目参数则打开详情 / 编辑（DEC-014）
