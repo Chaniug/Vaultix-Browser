@@ -46,6 +46,7 @@ test('条目详情容器与图标按钮符号（DEC-014）', () => {
     'i-fill',
     'i-user',
     'i-key',
+    'i-shield',
     'i-clock',
     'i-dots',
     'i-back',

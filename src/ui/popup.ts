@@ -85,8 +85,18 @@ function sourceLabel(source: BackendSource): string {
   return source === 'bitwarden' ? 'Bitwarden' : 'KeePassXC';
 }
 
-function sourceBadge(source: BackendSource): string {
-  return source === 'bitwarden' ? 'BW' : 'KP';
+/** 来源徽章图标：Bitwarden 盾牌 / KeePassXC 钥匙，不依赖文字缩写 */
+function sourceBadgeIcon(source: BackendSource): string {
+  return source === 'bitwarden' ? 'i-shield' : 'i-key';
+}
+
+function makeSourceBadge(source: BackendSource): HTMLSpanElement {
+  const badge = document.createElement('span');
+  badge.className = `source-badge ${source}`;
+  badge.title = sourceLabel(source);
+  badge.setAttribute('aria-label', sourceLabel(source));
+  badge.append(svgIcon(sourceBadgeIcon(source)));
+  return badge;
 }
 
 /** 本地生成的站点徽章：不请求远程图标服务，也不泄露条目内容 */
@@ -313,9 +323,7 @@ function renderItem(item: Suggestion, vaultMode = false): HTMLElement {
   const head = document.createElement('div');
   head.className = 'cred-head';
 
-  const badge = document.createElement('span');
-  badge.className = `source-badge ${item.source}`;
-  badge.textContent = sourceBadge(item.source);
+  const badge = makeSourceBadge(item.source);
   head.append(badge);
 
   const mark = document.createElement('span');
@@ -363,24 +371,44 @@ function renderItem(item: Suggestion, vaultMode = false): HTMLElement {
 
   const quick = document.createElement('div');
   quick.className = 'quick-actions';
-  quick.append(iconAct('i-fill', STRINGS.fill, fillAll, 'fill'));
+  const fillButton = iconAct('i-fill', STRINGS.fill, fillAll, 'fill');
+  const fillLabel = document.createElement('span');
+  fillLabel.className = 'act-label';
+  fillLabel.textContent = STRINGS.fill;
+  fillButton.append(fillLabel);
+  quick.append(fillButton);
   if (item.username.length > 0) {
     quick.append(
-      iconAct('i-user', STRINGS.copyUsername, async () => {
-        flashStatus((await copy('username')) ? STRINGS.usernameCopied : STRINGS.copyFailed);
-      }),
+      iconAct(
+        'i-user',
+        STRINGS.copyUsername,
+        async () => {
+          flashStatus((await copy('username')) ? STRINGS.usernameCopied : STRINGS.copyFailed);
+        },
+        'copy-user',
+      ),
     );
   }
   quick.append(
-    iconAct('i-key', STRINGS.copyPassword, async () => {
-      flashStatus((await copy('password')) ? STRINGS.copied : STRINGS.copyFailed);
-    }),
+    iconAct(
+      'i-key',
+      STRINGS.copyPassword,
+      async () => {
+        flashStatus((await copy('password')) ? STRINGS.copied : STRINGS.copyFailed);
+      },
+      'copy-pass',
+    ),
   );
   if (item.hasTotp) {
     quick.append(
-      iconAct('i-clock', STRINGS.copyTotp, async () => {
-        flashStatus((await copy('totp')) ? STRINGS.totpCopied : STRINGS.copyFailed);
-      }),
+      iconAct(
+        'i-clock',
+        STRINGS.copyTotp,
+        async () => {
+          flashStatus((await copy('totp')) ? STRINGS.totpCopied : STRINGS.copyFailed);
+        },
+        'copy-totp',
+      ),
     );
   }
   rowActions.append(quick);
@@ -645,9 +673,7 @@ function renderDetail(): void {
   titleWrap.append(title, sub);
   bar.append(titleWrap);
 
-  const badge = document.createElement('span');
-  badge.className = `source-badge ${item.source}`;
-  badge.textContent = sourceBadge(item.source);
+  const badge = makeSourceBadge(item.source);
   bar.append(badge);
 
   const popout = document.createElement('button');

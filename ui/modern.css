@@ -148,11 +148,26 @@ a:focus-visible {
 /* ---------- 按钮系统 ---------- */
 /* 按钮层级规范：主操作实心、次操作描边、危险操作红、标签紧凑。 */
 .primary-btn,
-.act,
 .ghost-btn,
 .chip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   font-weight: 600;
   white-space: nowrap;
+}
+.primary-btn svg,
+.ghost-btn svg,
+.chip-btn svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .primary-btn,
@@ -409,9 +424,9 @@ body.popup {
 }
 .cred-card {
   margin-bottom: 10px;
-  padding: 13px 14px;
+  padding: 14px 14px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 16px;
   background: var(--surface);
   box-shadow: var(--shadow-sm);
   cursor: pointer;
@@ -424,7 +439,7 @@ body.popup {
 }
 
 .cred-head {
-  gap: 8px;
+  gap: 10px;
 }
 .site-mark {
   width: 24px;
@@ -434,36 +449,46 @@ body.popup {
   font-weight: 800;
 }
 .site-mark[data-tone='0'] {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: linear-gradient(135deg, #6366f1, #4338ca);
 }
 .site-mark[data-tone='1'] {
-  background: var(--success-soft);
-  color: var(--success);
+  background: linear-gradient(135deg, #10b981, #047857);
 }
 .site-mark[data-tone='2'] {
-  background: #f1eaff;
-  color: #7655c9;
+  background: linear-gradient(135deg, #8b5cf6, #6d28d9);
 }
 .site-mark[data-tone='3'] {
-  background: var(--warn-soft);
-  color: var(--warn);
+  background: linear-gradient(135deg, #f59e0b, #b45309);
 }
 .site-mark[data-tone='4'] {
-  background: var(--danger-soft);
-  color: var(--danger);
+  background: linear-gradient(135deg, #ef4444, #b91c1c);
+}
+html[data-theme='dark'] .site-mark[data-tone='2'] {
+  background: linear-gradient(135deg, #8b5cf6, #5b21b6);
 }
 html[data-theme='dark'] .site-mark[data-tone='2'] {
   background: #2b2350;
   color: #b9a3ff;
 }
 
-.cred-card .source-badge,
+.cred-card .source-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+}
+.source-badge svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
 .cred-card .site-mark {
   width: 30px;
   height: 30px;
-  border-radius: 9px;
-  font-size: 11px;
+  border-radius: 50%;
+  font-size: 13px;
+  color: #ffffff;
+  border: 1.5px solid rgb(255 255 255 / 70%);
+  box-shadow: 0 2px 6px rgb(16 24 40 / 14%);
 }
 .cred-meta {
   flex: 1;
@@ -633,7 +658,11 @@ body.passkey-shell .popup-header .brand-mark {
 /* ---------- Options ---------- */
 body.options {
   background:
-    radial-gradient(1200px 420px at 15% -10%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%),
+    radial-gradient(
+      1200px 420px at 15% -10%,
+      color-mix(in srgb, var(--accent) 8%, transparent),
+      transparent 70%
+    ),
     var(--bg);
 }
 .options-page {
@@ -745,9 +774,22 @@ body.options {
   height: 34px;
   display: grid;
   place-items: center;
+  flex: none;
   border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
   font-size: 11px;
   font-weight: 800;
+}
+.card-head .badge svg,
+.card-head .source-badge svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .card-head .source-badge.bitwarden {
   background: color-mix(in srgb, var(--bw) 14%, transparent);
@@ -787,7 +829,22 @@ body.options {
   min-width: 152px;
 }
 .inline-row .ghost-btn {
+  min-height: 36px;
   padding: 8px 13px;
+}
+.inline-row input[type='password'] {
+  flex: 0 0 168px;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.inline-row input[type='password']:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .inline-row .hint {
   flex: 1 1 100%;
@@ -980,24 +1037,93 @@ html[data-theme='dark'] .options-header {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
-  margin-top: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
 }
 .quick-actions {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface-2);
+  gap: 4px;
 }
 .quick-actions .icon-act {
-  flex: 1;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.quick-actions .icon-act:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+  color: var(--text);
+}
+.quick-actions .icon-act.fill {
+  display: flex;
+  flex: 1 1 auto;
   width: auto;
-  min-width: 38px;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+.quick-actions .icon-act.fill:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  color: var(--accent-ink);
+}
+.act-label {
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+.quick-actions .icon-act .ic,
+.icon-act.more .ic {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2.1;
+}
+.quick-actions .icon-act.copy-user {
+  border-color: color-mix(in srgb, var(--bw) 26%, transparent);
+  background: color-mix(in srgb, var(--bw) 10%, transparent);
+  color: var(--bw);
+}
+.quick-actions .icon-act.copy-user:hover {
+  border-color: var(--bw);
+  background: color-mix(in srgb, var(--bw) 18%, transparent);
+  color: var(--bw);
+}
+.quick-actions .icon-act.copy-pass {
+  border-color: color-mix(in srgb, var(--success) 28%, transparent);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+  color: var(--success);
+}
+.quick-actions .icon-act.copy-pass:hover {
+  border-color: var(--success);
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
+}
+.quick-actions .icon-act.copy-totp {
+  border-color: color-mix(in srgb, var(--warn) 28%, transparent);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--warn);
+}
+.quick-actions .icon-act.copy-totp:hover {
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+.icon-act.more .ic {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.3;
 }
 .icon-act {
   display: grid;
@@ -1031,10 +1157,10 @@ html[data-theme='dark'] .options-header {
 }
 .icon-act.more {
   flex: none;
-  width: 42px;
+  width: 40px;
   height: 40px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--surface-2);
   color: var(--muted);
 }
@@ -1096,6 +1222,10 @@ html[data-theme='dark'] .options-header {
   padding: 13px 16px;
   border-bottom: 1px solid var(--border-soft);
   background: linear-gradient(135deg, var(--surface) 0%, var(--accent-soft) 140%);
+}
+.detail-bar .source-badge {
+  width: 30px;
+  height: 30px;
 }
 .detail-back,
 .detail-popout {
@@ -1396,4 +1526,230 @@ html[data-theme='dark'] .options-header {
   margin: 2px 0 4px;
   color: var(--faint);
   font-size: 12.5px;
+}
+
+/* ---------- 设置页视觉改版（大方、舒展，仅作用于 body.options） ---------- */
+body.options .options-page {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 36px 32px 64px;
+}
+body.options .options-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 32px;
+  padding: 0 0 24px;
+}
+body.options .options-header .brand-mark {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+}
+body.options .options-header .brand-mark svg {
+  width: 30px;
+  height: 30px;
+}
+body.options .options-header h1 {
+  font-size: 26px;
+}
+body.options .options-header p {
+  margin-top: 4px;
+  font-size: 13px;
+}
+body.options .options-layout {
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 28px;
+}
+body.options .options-nav {
+  top: 28px;
+  gap: 5px;
+  padding: 14px;
+  border-radius: 16px;
+}
+body.options .options-nav a {
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+body.options .options-nav a svg {
+  width: 18px;
+  height: 18px;
+}
+body.options .options-nav .nav-label {
+  padding: 16px 14px 6px;
+  font-size: 11px;
+}
+body.options .options-nav .nav-label:first-child {
+  padding-top: 6px;
+}
+body.options .options-main {
+  gap: 22px;
+}
+body.options .card {
+  border-radius: 16px;
+}
+body.options .card-head {
+  gap: 14px;
+  padding: 20px 24px;
+  background: linear-gradient(135deg, var(--surface-2), var(--surface) 65%);
+}
+body.options .card-head .badge,
+body.options .card-head .source-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+body.options .card-head .badge svg,
+body.options .card-head .source-badge svg {
+  width: 20px;
+  height: 20px;
+}
+body.options .card-head h2 {
+  font-size: 16px;
+}
+body.options .card-head p {
+  margin-top: 3px;
+  font-size: 12.5px;
+}
+body.options .card-body {
+  padding: 24px;
+}
+body.options .grid-2 {
+  gap: 20px 24px;
+}
+body.options .field {
+  margin-bottom: 16px;
+}
+body.options .field > span {
+  margin-bottom: 7px;
+  font-size: 12.5px;
+}
+body.options .field em {
+  font-size: 11px;
+}
+body.options .field input,
+body.options .field select,
+body.options .field textarea {
+  min-height: 44px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+body.options .field textarea {
+  min-height: 84px;
+  line-height: 1.6;
+}
+body.options .switch-row {
+  gap: 12px;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 10px;
+}
+body.options .switch-row input {
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+}
+body.options .switch-row span {
+  font-size: 13.5px;
+}
+body.options .switch-row small {
+  font-size: 12px;
+  line-height: 1.65;
+}
+body.options .inline-row {
+  gap: 12px;
+  margin-top: 8px;
+}
+body.options .primary-btn,
+body.options .ghost-btn {
+  min-height: 42px;
+  padding: 10px 18px;
+  font-size: 13.5px;
+}
+body.options .primary-btn svg,
+body.options .ghost-btn svg,
+body.options .chip-btn svg {
+  width: 16px;
+  height: 16px;
+}
+body.options .inline-row input[type='password'] {
+  flex: 0 0 200px;
+  min-height: 42px;
+  padding: 10px 14px;
+  font-size: 13.5px;
+}
+body.options .inline-row .hint {
+  margin-top: 8px;
+  font-size: 12px;
+}
+body.options .hint {
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+body.options .callout {
+  margin-top: 16px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.75;
+}
+body.options .callout svg {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
+body.options .site-list {
+  gap: 10px;
+}
+body.options .site-row {
+  padding: 12px 14px;
+  border-radius: 10px;
+}
+body.options .site-origin {
+  font-size: 13.5px;
+}
+body.options .page-actions {
+  margin-top: 30px;
+  padding-top: 24px;
+}
+body.options .page-actions .primary-btn {
+  min-height: 44px;
+  padding: 11px 22px;
+  font-size: 14px;
+}
+body.options .toast {
+  padding: 9px 16px;
+  font-size: 13px;
+}
+body.options .options-footer {
+  font-size: 12px;
+}
+
+@media (max-width: 900px) {
+  body.options .options-page {
+    padding: 24px 18px 48px;
+  }
+  body.options .options-layout {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  body.options .options-nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    padding: 10px;
+  }
+  body.options .options-nav .nav-label {
+    display: none;
+  }
+  body.options .options-nav a {
+    padding: 10px 12px;
+  }
+  body.options .card-head,
+  body.options .card-body {
+    padding: 18px;
+  }
 }
