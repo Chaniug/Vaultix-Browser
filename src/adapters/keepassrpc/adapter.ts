@@ -10,6 +10,7 @@ import type {
   CredentialDraft,
   CredentialItem,
   CredentialPatch,
+  ItemLookupContext,
   SaveResult,
   SearchQuery,
 } from '../../core/types.js';
@@ -52,8 +53,8 @@ const CAPABILITIES: BackendCapabilities = {
   customFields: false,
   uriMatching: false,
   write: true,
-  // 条目查看 / 编辑（DEC-014）首版仅 Bitwarden 提供
-  manage: false,
+  // 查看 / 编辑（DEC-016）：协议 set-login 只允许更新已有条目的用户名与密码
+  manage: true,
 };
 
 interface SessionState {
@@ -63,6 +64,8 @@ interface SessionState {
   ready: boolean;
   /** KeePassXC 版本，来自 change-public-keys 响应；用于能力判断 */
   hostVersion: string | null;
+  /** 通道在线但数据库已锁定（KeePassRPC errorCode 1） */
+  databaseLocked: boolean;
 }
 
 function parseBoolean(value: unknown): boolean | undefined {
@@ -89,6 +92,8 @@ export class KeePassRpcAdapter implements BackendAdapter {
   readonly capabilities = CAPABILITIES;
 
   private readonly state: SessionState;
+  /** 最近一次 get-logins 的条目缓存（含明文，仅内存）；供详情 / 编辑按 id 取回 */
+  private recent = new Map<string, CredentialItem>();
 
   constructor(
     private readonly transport: NativeTransport,
@@ -100,6 +105,7 @@ export class KeePassRpcAdapter implements BackendAdapter {
       clientId: config.clientId ?? randomClientId(),
       ready: false,
       hostVersion: null,
+      databaseLocked: false,
     };
   }
 
@@ -107,8 +113,15 @@ export class KeePassRpcAdapter implements BackendAdapter {
     return this.state.ready && this.transport.connected;
   }
 
+  /** 已配对且通道在线，但桌面端数据库处于锁定状态 */
+  isDatabaseLocked(): boolean {
+    return this.state.databaseLocked && this.transport.connected;
+  }
+
   /** 握手 + 已有配对校验。失败不抛到调用方，由 isReady() 体现。 */
   async initialize(): Promise<void> {
+    // 重新握手意味着旧会话已失效：清掉上一次 get-logins 的条目缓存
+    this.recent.clear();
     const started = Date.now();
     try {
       await this.ensureHandshake();
@@ -122,10 +135,43 @@ export class KeePassRpcAdapter implements BackendAdapter {
       });
     } catch (error) {
       this.state.ready = false;
+      this.state.databaseLocked = toErrorCode(error) === ERROR_CODES.DATABASE_LOCKED;
       logWarn('keepassrpc.initialize.failed', {
         backend: 'keepassxc',
         code: toErrorCode(error),
       });
+    }
+  }
+
+  /**
+   * 请求 KeePassXC 把数据库解锁窗口带到前台（官方协议 triggerUnlock='true'）。
+   * 需要用户在 KeePassXC「设置 → 浏览器集成」勾选「数据库锁定时请求解锁」；
+   * 本请求仍可能返回 DATABASE_LOCKED，属预期：由用户在桌面端完成解锁后重试。
+   */
+  async requestUnlock(): Promise<void> {
+    const association = this.state.association;
+    if (!association) return;
+    await this.ensureHandshake();
+    try {
+      const response = await this.call(
+        'test-associate',
+        {
+          action: 'test-associate',
+          id: association.id,
+          key: association.key,
+        },
+        { triggerUnlock: true },
+      );
+      this.state.ready = isSuccess(response.success);
+      this.state.databaseLocked = !this.state.ready;
+    } catch (error) {
+      if (toErrorCode(error) === ERROR_CODES.DATABASE_LOCKED) {
+        // 解锁请求已送达，等待用户在桌面端输入主密码
+        this.state.databaseLocked = true;
+        this.state.ready = false;
+        return;
+      }
+      throw error;
     }
   }
 
@@ -151,6 +197,7 @@ export class KeePassRpcAdapter implements BackendAdapter {
     };
     this.state.association = association;
     this.state.ready = true;
+    this.state.databaseLocked = false;
     return association;
   }
 
@@ -211,9 +258,15 @@ export class KeePassRpcAdapter implements BackendAdapter {
   async search(query: SearchQuery): Promise<readonly CredentialItem[]> {
     const started = Date.now();
     try {
-      if (!this.isReady()) return [];
+      if (!this.isReady()) {
+        this.recent.clear();
+        return [];
+      }
       const association = this.state.association;
-      if (!association) return [];
+      if (!association) {
+        this.recent.clear();
+        return [];
+      }
 
       const payload: Record<string, unknown> = {
         action: 'get-logins',
@@ -230,9 +283,13 @@ export class KeePassRpcAdapter implements BackendAdapter {
       });
       const entries = asEntries(response.entries);
       const items: CredentialItem[] = [];
+      const nextRecent = new Map<string, CredentialItem>();
       for (const entry of entries) {
-        items.push(await this.toCredentialItem(entry, response));
+        const item = await this.toCredentialItem(entry, response, query.url);
+        items.push(item);
+        nextRecent.set(item.id, item);
       }
+      this.recent = nextRecent;
       logDebug('keepassrpc.search', {
         backend: 'keepassxc',
         ok: true,
@@ -240,6 +297,7 @@ export class KeePassRpcAdapter implements BackendAdapter {
       });
       return items;
     } catch (error) {
+      this.recent.clear();
       logWarn('keepassrpc.search.failed', {
         backend: 'keepassxc',
         code: toErrorCode(error),
@@ -253,14 +311,68 @@ export class KeePassRpcAdapter implements BackendAdapter {
     return Promise.resolve([]);
   }
 
-  /** capabilities.manage === false：查看 / 编辑首版仅 Bitwarden，按契约返回 null */
-  getItem(_id: string): Promise<CredentialItem | null> {
-    return Promise.resolve(null);
+  /**
+   * 读取单条详情（DEC-016）：优先取最近一次 get-logins 的条目；
+   * 缓存不存在（例如 service worker 被回收）时用调用方给的页面 URL 重新 get-logins。
+   * 不抛异常，失败返回 null。
+   */
+  async getItem(id: string, context?: ItemLookupContext): Promise<CredentialItem | null> {
+    if (typeof id !== 'string' || id.length === 0) return null;
+    if (!this.isReady()) {
+      this.recent.clear();
+      return null;
+    }
+    const cached = this.recent.get(id);
+    if (cached !== undefined) return cached;
+    if (context?.url === undefined || context.url.length === 0) return null;
+    try {
+      await this.search({ url: context.url });
+      return this.recent.get(id) ?? null;
+    } catch {
+      return null;
+    }
   }
 
-  /** capabilities.manage === false：按契约返回 ok:false，不抛异常 */
-  updateItem(_id: string, _patch: CredentialPatch): Promise<SaveResult> {
-    return Promise.resolve({ ok: false, source: 'keepassxc' });
+  /**
+   * 更新已有条目（DEC-016）：KeePassXC 协议 set-login 对已有 uuid 仅支持更新
+   * 用户名与密码；其余字段（标题 / URL / 备注 / TOTP）由 KeePassRPC 原样保留。
+   * 桌面端通常会弹出「是否更新条目」确认框（除非用户开启了始终允许更新）。
+   */
+  async updateItem(
+    id: string,
+    patch: CredentialPatch,
+    context?: ItemLookupContext,
+  ): Promise<SaveResult> {
+    try {
+      if (!this.isReady()) return { ok: false, source: 'keepassxc' };
+      // 协议只支持用户名 / 密码更新；没有这两项的补丁直接拒绝，避免误报成功
+      if (patch.username === undefined && patch.password === undefined) {
+        return { ok: false, source: 'keepassxc' };
+      }
+      const current = await this.getItem(id, context);
+      if (current === null) return { ok: false, source: 'keepassxc' };
+      const url = context?.url ?? current.uris?.[0]?.uri ?? '';
+      if (url.length === 0) return { ok: false, source: 'keepassxc' };
+      const username = patch.username ?? current.username;
+      const password = patch.password ?? current.password;
+      const saved = await this.save({
+        url,
+        username,
+        password,
+        uuid: id,
+        name: current.name,
+      });
+      if (!saved.ok) return { ok: false, source: 'keepassxc' };
+      this.recent.set(id, { ...current, username, password });
+      logDebug('keepassrpc.updateItem', { backend: 'keepassxc', ok: true });
+      return { ok: true, source: 'keepassxc', id: saved.id ?? id, created: false };
+    } catch (error) {
+      logWarn('keepassrpc.updateItem.failed', {
+        backend: 'keepassxc',
+        code: toErrorCode(error),
+      });
+      return { ok: false, source: 'keepassxc' };
+    }
   }
 
   /** 单独取 TOTP。失败返回 undefined，不抛异常。 */
@@ -310,6 +422,12 @@ export class KeePassRpcAdapter implements BackendAdapter {
       payload.downloadFavicon = 'false';
 
       const response = await this.call('set-login', payload);
+      // 真实 KeePassXC：updateEntry 被取消 / 无变化 / 条目用户名为空时，
+      // 加密响应的 success 仍是 true，但内层 error 为 "error"。
+      if (response.error === 'error') {
+        logWarn('keepassrpc.save.failed', { backend: 'keepassxc', code: ERROR_CODES.UNKNOWN });
+        return { ok: false, source: 'keepassxc' };
+      }
       const created = draft.uuid === undefined || draft.uuid.length === 0;
       const returnedUuid = typeof response.uuid === 'string' ? response.uuid : undefined;
       logDebug('keepassrpc.save', {
@@ -335,6 +453,7 @@ export class KeePassRpcAdapter implements BackendAdapter {
   private async toCredentialItem(
     entry: KeePassEntry,
     response: Record<string, unknown>,
+    matchedUrl?: string,
   ): Promise<CredentialItem> {
     const uuid = typeof entry.uuid === 'string' ? entry.uuid : undefined;
     const id = uuid ?? `${entry.name}|${entry.login}`;
@@ -355,6 +474,7 @@ export class KeePassRpcAdapter implements BackendAdapter {
       username: entry.login,
       password: entry.password,
       ...(totp !== undefined && totp.length > 0 ? { totp } : {}),
+      ...(matchedUrl !== undefined && matchedUrl.length > 0 ? { uris: [{ uri: matchedUrl }] } : {}),
       ...(expired !== undefined ? { expired } : {}),
       ...(Object.keys(meta).length > 0 ? { meta } : {}),
     };
@@ -369,6 +489,7 @@ export class KeePassRpcAdapter implements BackendAdapter {
       key: association.key,
     });
     this.state.ready = isSuccess(response.success);
+    this.state.databaseLocked = !this.state.ready;
   }
 
   private async ensureHandshake(): Promise<void> {
@@ -378,6 +499,7 @@ export class KeePassRpcAdapter implements BackendAdapter {
       // 旧会话密钥随之作废，必须重新握手，不能沿用 state.keys
       this.state.keys = null;
       this.state.ready = false;
+      this.state.databaseLocked = false;
       await this.transport.connect();
     }
     const clientKeyPair = createClientKeyPair();
@@ -399,7 +521,11 @@ export class KeePassRpcAdapter implements BackendAdapter {
   private async call(
     action: string,
     payload: Record<string, unknown>,
-    options: { allowNoMatch?: boolean; allowProtocolError?: boolean } = {},
+    options: {
+      allowNoMatch?: boolean;
+      allowProtocolError?: boolean;
+      triggerUnlock?: boolean;
+    } = {},
   ): Promise<Record<string, unknown>> {
     const keys = this.state.keys;
     if (!keys) throw new Error('handshake required');
@@ -407,7 +533,7 @@ export class KeePassRpcAdapter implements BackendAdapter {
     const nonce = randomNonce();
     const message = seal(payload, keys.hostPublicKey, keys.clientKeyPair.secretKey, nonce);
     const wire: KeePassWireResponse = await this.transport.send(
-      encryptedRequest(action, message, nonce, this.state.clientId),
+      encryptedRequest(action, message, nonce, this.state.clientId, options.triggerUnlock === true),
     );
 
     if (typeof wire.message !== 'string') {

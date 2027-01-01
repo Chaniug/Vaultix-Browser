@@ -18,8 +18,10 @@
   站点徽章本地生成，另有打开站点改密入口、紧凑模式与动画开关，P1 收尾。
 - **条目查看 / 编辑已落地**（2026-12-15，DEC-014，P7）：契约新增 `manage` 能力与 `ItemDetail` / `CredentialPatch`，
   Bitwarden `getItem` 实时读取 + `updateItem` 局部补丁写回（保留未改字段、清缓存、401 刷新重试）；
-  消息 `GET_ITEM` / `UPDATE_ITEM` 仅限扩展页；KeePassXC `manage=false`。
+  消息 `GET_ITEM` / `UPDATE_ITEM` 仅限扩展页。
   UI 按方案 A（Popup 内下钻）：列表行 Bitwarden 式图标按钮 + `⋯` 菜单、弹窗内详情 / 编辑子页、弹出独立窗口。
+- **KeePassXC 条目查看 / 受控编辑已落地**（2027-01-01，DEC-016）：`manage=true`，点 KeePassXC 条目进入编辑，
+  仅支持用户名 / 密码，走 `set-login` 写回并在 KeePassXC 桌面端确认后生效；缓存与消息不落盘明文。
 - 门禁：G1~G7 均可单独运行且全绿（`npm run gate:g1` … `npm run gate:g7`）。
 - 已确认的硬约束：
   - **许可证**：上游 KeePassXC-Browser 与 bitwarden/clients 均为 GPL-3.0 → 本项目同协议。
@@ -47,7 +49,7 @@
 | [06-填充引擎.md](06-填充引擎.md) | 表单识别、字段映射、TOTP、Shadow DOM、快捷动作 | ✅ |
 | [07-锁定与安全.md](07-锁定与安全.md) | 会话状态机、存储边界、剪贴板超时 | ✅ |
 | [08-通行密钥.md](08-通行密钥.md) | 主世界注入、中继、两套 base64 约定、错误码映射、实测记录 | ✅ |
-| [09-条目查看与编辑.md](09-条目查看与编辑.md) | Bitwarden 详情 / 局部更新契约、消息、安全边界与 UI 选型（方案 A） | ✅ |
+| [09-条目查看与编辑.md](09-条目查看与编辑.md) | 条目详情 / 局部更新契约、消息、安全边界、KeePassXC 受控编辑与 UI 选型（方案 A） | ✅ |
 
 ## 决策记录
 

@@ -146,3 +146,41 @@ test('锁定后内存里的派生材料一并清掉', async () => {
     stub.restore();
   }
 });
+
+test('PIN 解封出的材料可恢复会话，全程无需主密码', async () => {
+  const stub = installStub();
+  try {
+    const adapter = new BitwardenAdapter(config());
+    const nextRefresh = await adapter.unlockWithPinMaterial({
+      symmetricKey: SYMMETRIC_KEY.toString('base64'),
+      refreshToken: 'refresh-1',
+    });
+    assert.equal(adapter.isReady(), true);
+    assert.equal(nextRefresh, 'refresh-2');
+    const tokenRequests = stub.seen.filter((entry) => entry.url.includes('/connect/token'));
+    assert.equal(tokenRequests.length, 1);
+    assert.equal(
+      new URLSearchParams(String(tokenRequests[0].body)).get('grant_type'),
+      'refresh_token',
+    );
+    const session = adapter.exportSession();
+    assert.ok(session);
+    assert.equal(session.symmetricKey, SYMMETRIC_KEY.toString('base64'));
+  } finally {
+    stub.restore();
+  }
+});
+
+test('PIN 材料损坏时解锁必须失败', async () => {
+  const stub = installStub();
+  try {
+    const adapter = new BitwardenAdapter(config());
+    await assert.rejects(
+      () => adapter.unlockWithPinMaterial({ symmetricKey: 'AAAA', refreshToken: 'refresh-1' }),
+      (error) => error.code === 'DECRYPT_FAILED',
+    );
+    assert.equal(adapter.isReady(), false);
+  } finally {
+    stub.restore();
+  }
+});

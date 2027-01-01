@@ -93,6 +93,30 @@ test('填充只写 value 与派发事件，不写入页面可读属性', () => {
   }
 });
 
+test('填充走原型原生 setter，不触碰框架实例上的 value tracker（React 受控输入）', () => {
+  const input = document.getElementById('password');
+  let instanceTracker = '';
+  Object.defineProperty(input, 'value', {
+    configurable: true,
+    get() {
+      return Reflect.get(Object.getPrototypeOf(this), 'value', this);
+    },
+    set(value) {
+      instanceTracker = String(value);
+      Reflect.set(Object.getPrototypeOf(this), 'value', value, this);
+    },
+  });
+  let observed = null;
+  input.addEventListener('input', () => {
+    observed = input.value;
+  });
+
+  const count = fillFields([{ kind: 'password', element: input }], { password: 'react-safe' });
+  assert.equal(count, 1);
+  assert.equal(instanceTracker, '');
+  assert.equal(observed, 'react-safe');
+});
+
 test('表单提交时采集保存候选（不写入页面）', async () => {
   const { collectSaveCandidate } = await import('../.test-build/src/content/detector.js');
   const form = document.getElementById('login');

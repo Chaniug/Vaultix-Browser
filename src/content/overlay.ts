@@ -146,6 +146,40 @@ function sourceLabel(source: BackendSource): string {
   return source === 'keepassxc' ? 'KeePassXC' : 'Bitwarden';
 }
 
+/**
+ * 浮层默认浅色（与 popup 一致）；用户在扩展设置里选暗色 / 跟随系统时同步切换。
+ * 只读取非敏感偏好 `theme`，不读取任何凭证数据。
+ */
+function applyOverlayTheme(shell: HTMLElement, view: Window): void {
+  let storedTheme: unknown = 'light';
+  const media =
+    typeof view.matchMedia === 'function' ? view.matchMedia('(prefers-color-scheme: dark)') : null;
+  const refresh = (): void => {
+    const dark =
+      storedTheme === 'dark' || (storedTheme === 'system' && media !== null && media.matches);
+    shell.dataset.theme = dark ? 'dark' : 'light';
+  };
+  refresh();
+  const api = (
+    globalThis as {
+      chrome?: {
+        storage?: { local?: { get(keys: string[]): Promise<Record<string, unknown>> } };
+      };
+    }
+  ).chrome;
+  if (api?.storage?.local === undefined) return;
+  void api.storage.local
+    .get(['theme'])
+    .then((stored) => {
+      storedTheme = stored.theme;
+      refresh();
+    })
+    .catch(() => undefined);
+  if (media !== null && typeof media.addEventListener === 'function') {
+    media.addEventListener('change', refresh);
+  }
+}
+
 function saveKey(draft: CredentialDraft): string {
   return `${draft.username}\n${draft.password}`;
 }
@@ -193,6 +227,7 @@ export function mountOverlay(
   const style = el(doc, 'style', '');
   style.textContent = OVERLAY_CSS;
   const shell = el(doc, 'div', 'vx-root');
+  applyOverlayTheme(shell, view);
 
   const iconButton = button(doc, 'vx-icon vx-hidden', '');
   iconButton.setAttribute('aria-label', 'Vaultix：查看匹配的凭证');
@@ -405,7 +440,14 @@ export function mountOverlay(
     copyTotp: boolean,
   ): Promise<void> {
     const response = await deps.fill(item, fields, copyTotp);
-    if (response === null || !response.ok || response.plan === undefined) return;
+    if (response === null || !response.ok || response.plan === undefined) {
+      flash(
+        response?.code === 'BACKEND_NOT_READY'
+          ? '填充失败：密码库未就绪或未解锁，请解锁后重试'
+          : '填充失败，请稍后重试',
+      );
+      return;
+    }
     deps.applyPlan(response.plan);
     state.lastFilled = { source: item.source, id: item.id };
     closePanel(true);

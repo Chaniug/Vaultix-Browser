@@ -12,6 +12,7 @@ import type {
   CredentialUri,
   CustomField,
   CustomFieldType,
+  ItemLookupContext,
   SaveResult,
   SearchQuery,
   UriMatchType,
@@ -29,6 +30,7 @@ import {
   stretchMasterKey,
   encryptCipherString,
 } from './crypto.js';
+import type { PinMaterial } from './pin.js';
 import type { BitwardenConfig, BitwardenRemembered, Cipher, TokenResponse } from './types.js';
 import {
   registerCredential,
@@ -215,6 +217,29 @@ export class BitwardenAdapter implements BackendAdapter {
     this.cache = null;
   }
 
+  /**
+   * PIN 快速解锁（DEC-015）：只接受已由 PIN 解封出的库密钥与 refresh token，
+   * 全程不接触主密码或主密码派生密钥；返回轮换后的 refresh token 供后台重新封装。
+   */
+  async unlockWithPinMaterial(material: PinMaterial): Promise<string> {
+    const symmetricKey = base64ToBytes(material.symmetricKey);
+    if (symmetricKey.length < 64 || material.refreshToken.length === 0) {
+      throw new VaultixError(ERROR_CODES.DECRYPT_FAILED);
+    }
+    const token = await this.client.refreshToken(material.refreshToken);
+    const nextRefresh = token.refresh_token ?? material.refreshToken;
+    this.session = {
+      token: token.access_token,
+      refreshToken: nextRefresh,
+      symmetricKey,
+      expiresAt: Date.now() + token.expires_in * 1000,
+    };
+    this.stretchedKey = null;
+    this.remembered = null;
+    this.cache = null;
+    return nextRefresh;
+  }
+
   /** 登录 + 派生密钥。主密码只在调用期间驻留内存，绝不写盘。 */
   async login(): Promise<void> {
     const started = Date.now();
@@ -322,7 +347,7 @@ export class BitwardenAdapter implements BackendAdapter {
    * 读取单条条目详情（DEC-014）：实时 GET 服务端最新 Cipher 再解密，
    * 不读 60 秒列表缓存，保证编辑前看到的是最新值。任何失败收敛为 null。
    */
-  async getItem(id: string): Promise<CredentialItem | null> {
+  async getItem(id: string, _context?: ItemLookupContext): Promise<CredentialItem | null> {
     if (!this.isReady() || typeof id !== 'string' || id.length === 0) return null;
     try {
       return await this.withSessionRetry(async (session) => {
@@ -344,7 +369,11 @@ export class BitwardenAdapter implements BackendAdapter {
    * 其余字段（notes / fields / folderId / organizationId / TOTP / 其他 URI 元数据）
    * 原样透传后再 PUT；成功后清空列表缓存，保证后续搜索 / 列表读到最新值。
    */
-  async updateItem(id: string, patch: CredentialPatch): Promise<SaveResult> {
+  async updateItem(
+    id: string,
+    patch: CredentialPatch,
+    _context?: ItemLookupContext,
+  ): Promise<SaveResult> {
     const started = Date.now();
     try {
       if (!this.isReady() || typeof id !== 'string' || id.length === 0) {

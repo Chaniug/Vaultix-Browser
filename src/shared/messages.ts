@@ -35,6 +35,9 @@ export const MSG = {
   /** 后台异步预热完成（KeePassXC 握手 / Bitwarden 会话恢复）后通知 UI 刷新 */
   STATUS_CHANGED: 'vaultix:status-changed',
   UNLOCK: 'vaultix:unlock',
+  /** 设置 / 清除 PIN 快速解锁（DEC-015） */
+  SETUP_PIN: 'vaultix:setup-pin',
+  CLEAR_PIN: 'vaultix:clear-pin',
   LOCK: 'vaultix:lock',
   /** 清除「记住登录」材料：下次必须完整登录（含 2FA） */
   FORGET_LOGIN: 'vaultix:forget-login',
@@ -42,6 +45,8 @@ export const MSG = {
   ASSOCIATE: 'vaultix:associate',
   /** 用户在设置页手动触发 KeePassXC 重连（强制跳过预热冷却） */
   RECONNECT_KEEPASS: 'vaultix:reconnect-keepass',
+  /** 请求 KeePassXC 把数据库解锁窗口带到前台（triggerUnlock） */
+  UNLOCK_KEEPASS: 'vaultix:unlock-keepass',
   /** 页面内浮层取当前站点的候选（不含密码） */
   PAGE_SUGGESTIONS: 'vaultix:page-suggestions',
   /** 通行密钥：可用性 / 注册 / 断言（KeePassXC 桌面端或 Bitwarden 扩展内完成密码学） */
@@ -71,6 +76,8 @@ export interface GetItemMessage {
   readonly type: typeof MSG.GET_ITEM;
   readonly source: BackendSource;
   readonly id: string;
+  /** 当前站点 URL；KeePassXC 需靠它重新 get-logins 取条目（Bitwarden 忽略） */
+  readonly url?: string;
 }
 
 /** 局部更新：patch 只含用户改动的字段，缺省字段由后台保留服务端最新值 */
@@ -79,6 +86,8 @@ export interface UpdateItemMessage {
   readonly source: BackendSource;
   readonly id: string;
   readonly patch: CredentialPatch;
+  /** 当前站点 URL；KeePassXC 更新时用于取现有条目与 set-login 的 url */
+  readonly url?: string;
 }
 
 export interface FillMessage {
@@ -143,6 +152,8 @@ export interface StatusChangedMessage {
 
 export interface UnlockMessage {
   readonly type: typeof MSG.UNLOCK;
+  /** 已启用 PIN 时可用 PIN 解锁，无需主密码（DEC-015） */
+  readonly pin?: string;
   readonly masterPassword?: string;
   readonly twoFactorCode?: string;
   /** 2FA 方式编号（0=TOTP, 1=邮件…），缺省为 0 */
@@ -171,6 +182,18 @@ export interface UnlockResponse {
   readonly needPermission?: boolean;
   /** 协议级排查摘要（HTTP 状态码 + 服务端 error 标识），不含账号 / URL / 条目数据 */
   readonly detail?: string;
+  /** PIN 错误后剩余尝试次数；达到 0 时 pinCleared 为 true */
+  readonly pinRemaining?: number;
+  readonly pinCleared?: boolean;
+}
+
+export interface SetupPinMessage {
+  readonly type: typeof MSG.SETUP_PIN;
+  readonly pin: string;
+}
+
+export interface ClearPinMessage {
+  readonly type: typeof MSG.CLEAR_PIN;
 }
 
 export interface LockMessage {
@@ -193,6 +216,10 @@ export interface AssociateMessage {
 
 export interface ReconnectKeePassMessage {
   readonly type: typeof MSG.RECONNECT_KEEPASS;
+}
+
+export interface UnlockKeePassMessage {
+  readonly type: typeof MSG.UNLOCK_KEEPASS;
 }
 
 export interface CopyMessage {
@@ -294,11 +321,14 @@ export type RuntimeMessage =
   | SyncNowMessage
   | ReloadSettingsMessage
   | UnlockMessage
+  | SetupPinMessage
+  | ClearPinMessage
   | LockMessage
   | ForgetLoginMessage
   | SetDefaultSourceMessage
   | AssociateMessage
   | ReconnectKeePassMessage
+  | UnlockKeePassMessage
   | CopyMessage
   | PageSuggestionsMessage
   | PasskeyAvailableMessage
@@ -318,6 +348,8 @@ export interface StatusResponse {
   readonly keepassReady: boolean;
   /** 是否已有配对信息；用来区分「未配对」与「已配对但掉线」 */
   readonly keepassConfigured: boolean;
+  /** 通道在线但数据库已锁定：应提示在桌面端解锁，而不是重新配对 */
+  readonly keepassDatabaseLocked: boolean;
   readonly needsAssociation: boolean;
   readonly canWrite: boolean;
   /** 是否有任一后端可取用凭证 */
@@ -334,6 +366,10 @@ export interface StatusResponse {
   readonly dedupeDuplicates: boolean;
   /** 是否已记住登录：重启后只需主密码解锁，免 2FA 与完整登录 */
   readonly bitwardenRemembered: boolean;
+  /** 是否已启用 PIN 快速解锁（DEC-015） */
+  readonly pinEnabled: boolean;
+  /** PIN 连续输错剩余次数（未启用 PIN 时为 0） */
+  readonly pinRemaining: number;
 }
 
 export interface PageSuggestionsResponse extends SearchView {

@@ -24,12 +24,15 @@ export function encryptedRequest(
   message: string,
   nonce: Uint8Array,
   clientId: string,
+  triggerUnlock = false,
 ): Record<string, unknown> {
   return {
     action,
     message,
     nonce: bytesToBase64(nonce),
     clientID: clientId,
+    // KeePassXC 设置勾选「数据库锁定时请求解锁」时，带上它会把解锁窗口带到前台
+    ...(triggerUnlock ? { triggerUnlock: 'true' } : {}),
   };
 }
 
