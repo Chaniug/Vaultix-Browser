@@ -31,7 +31,7 @@ test('解锁时长含分钟档与「关闭浏览器 / 休眠 / 从不」，并�
   for (const expected of ['0', '1', '60', '480', 'onRestart', 'onSleep', 'never']) {
     assert.ok(values.includes(expected), `缺少档位 ${expected}`);
   }
-  assert.match(doc.body.textContent, /重启.*仍需重新解锁/);
+  assert.match(doc.body.textContent.replace(/\s+/g, ' '), /重启.*仍需重新解锁/);
 });
 
 test('站点范围提供独立的全站授权按钮', () => {
@@ -130,4 +130,28 @@ test('设置页加载方案 B 的浅色样式表', () => {
   );
   assert.ok(links.includes('shared.css'));
   assert.ok(links.includes('modern.css'));
+});
+
+test('每个设置卡片标题统一使用带描边的内联 SVG 图标徽章', async () => {
+  const doc = new JSDOM(html).window.document;
+  const cards = [...doc.querySelectorAll('section.card')];
+  assert.equal(cards.length, 8);
+  for (const card of cards) {
+    const badge = card.querySelector('.card-head .badge');
+    assert.ok(badge, `#${card.id} 缺少图标徽章`);
+    assert.equal(badge.querySelectorAll('svg').length, 1, `#${card.id} 图标数量不为 1`);
+    assert.equal(badge.textContent.trim(), '', `#${card.id} 徽章不应混用文字与图标`);
+  }
+  const css = await readFile(join(root, 'ui', 'modern.css'), 'utf8');
+  assert.match(css, /\.card-head \.badge svg[\s\S]*?fill: none;[\s\S]*?stroke: currentColor;/);
+});
+
+test('设置页操作按钮统一带描边小图标', () => {
+  const doc = new JSDOM(html).window.document;
+  const buttons = [...doc.querySelectorAll('button.primary-btn, button.ghost-btn')];
+  assert.ok(buttons.length >= 10);
+  for (const button of buttons) {
+    assert.equal(button.querySelectorAll('svg').length, 1, `#${button.id} 缺少图标`);
+    assert.ok(button.textContent.trim().length > 0, `#${button.id} 缺少文字`);
+  }
 });
